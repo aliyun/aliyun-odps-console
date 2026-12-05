@@ -169,14 +169,15 @@ settings.
    ./bin/odpscmd
    ```
 
-2. You should see a prompt like:
+2. You should see a prompt like (the version line comes from the release you installed):
    ```
    ODPS Console
    Aliyun ODPS Command Line Tool
-   Version 0.52.3-public
+   Version <version>-public
    
    odps@your_project_name>
    ```
+   Release contents per version are listed in [CHANGELOG.md](CHANGELOG.md).
 
 3. Execute a simple command to verify your setup:
    ```sql
