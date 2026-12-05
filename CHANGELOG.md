@@ -1,3 +1,55 @@
+# 0.58.2-public [2026-08-05]
+
+### Bug Fixes
+- **odpscmd argument-file handling hardened** (`55b6688`): the launcher script now stops with an
+  explicit error when `mktemp` cannot create the temporary argument file, when the file cannot be
+  opened, when writing an argument fails, or when the descriptor cannot be closed, and registers an
+  `EXIT` trap so the temporary file is removed on every exit path.
+- **`-I <file>` validates the path before reading or removing it** (`55b6688`):
+  `CommandParserUtils.readFromFile` rejects an empty path and any path that is not a regular file
+  (for example a directory) with `read args file error: ...`, and cleanup switched from
+  `FileUtils.deleteQuietly` to `Files.deleteIfExists`, so only a validated argument file is removed.
+- **Tests** (`55b6688`): `CommandParserUtilsTest` covers reading and removing a regular argument
+  file, rejecting an empty path, and rejecting a directory without deleting it or its contents.
+
+### Dependency Updates
+- Project version bumped to `0.58.2-public` in all modules (`84c3563`); `odps-sdk` stays at
+  `0.58.1-public`.
+
+# 0.58.1-public [2026-07-24]
+
+### Features
+- **Configurable machine-readable delimiter** (`a59748b`): `odps_config.ini` accepts
+  `machine_readable_delimiter` to change the separator used by machine-readable output
+  (`CSVRecordPrinter`, reached with `odpscmd -M` or
+  `set odps.sql.select.output.format=csv;`). Default stays `,`; `\t` and `\ ` are accepted for tab
+  and space. A value that is not exactly one character, or is a line break, fails config loading
+  with `machine_readable_delimiter must be a single character and cannot be a line break.`
+- **The new key ships in the sample configuration** (`a59748b`):
+  `odps-console-dist-public/odps_config.ini` carries `machine_readable_delimiter=,` with a comment.
+- **`ExecutionContext` accessors** (`a59748b`): `getMachineReadableDelimiter()` /
+  `setMachineReadableDelimiter()`. The value is read through the raw property map because
+  `ExtProperties#getProperty` trims whitespace while tab and space are valid delimiters.
+- **Tests** (`a59748b`): `MachineReadableDelimiterConfigTest` (default, `|`, `\t`, `\ `, rejection of
+  multi-character values) and `CSVRecordPrinterTest` (delimiter applied to printed records).
+
+### Notes
+- This release has no version-bump commit: the module poms in the tree tagged `v0.58.1-public` still
+  read `0.58.0-public` (checked against the tag on 2026-12-05). To tell a `0.58.1-public` build apart
+  from `0.58.0-public`, compare against commit `a59748b`.
+
+# 0.58.0-public [2026-07-01]
+
+### Dependency Updates
+- Upgraded `odps-sdk` from `0.57.2-public` to `0.58.0-public`, then to `0.58.1-public`
+  (`d40c64e`, `9301025`): the tree tagged `v0.58.0-public` resolves `odps-sdk-core`
+  `0.58.1-public`.
+- Project version bumped from `0.57.0-public` to `0.58.0-public` in all modules (`62b0898`).
+
+### Notes
+- No console code change in this release: `v0.57.0-public..v0.58.0-public` touches `pom.xml` files
+  only (3 commits, 13 files).
+
 # 0.57.0-public [2026-06-03]
 
 Synced from odps-internal-console (0.57.0 ~ 0.57.8).
