@@ -54,7 +54,7 @@ Send structured requests using `--stdin --json` or `--file request.json --json`.
 | 项目控制面读取 | `project properties get`、`project status get`、`project default-quota get`、`network project egress list`、`recovery same-city check-support` |
 | 外部项目 | `project external list/get`，使用独立目录 |
 | 网络与镜像 | `network link list/get`、`network endpoint list` 读取当前连接地域。镜像用 `job image list --view custom` 或 `--view builtin`。 |
-| 复制与容灾 | `recovery cross-region` 提供复制区域、清单、详情、趋势、表和分区。`recovery same-city` 提供容灾详情、AZ、表、分区和进度。读取时传精确项目。 |
+| 复制与容灾 | `recovery cross-region` 提供复制区域、清单、详情、趋势、表和分区。`recovery same-city` 提供容灾详情、AZ、表、分区和进度。读取时传精确项目。若 AZ 清单缺失，`recovery same-city zones` 可返回同项目容灾详情中的区级状态，并标记 `coverage.statusOnly=true`。 |
 | 租户对象关联 | `tenant binding list --stdin`，使用 `section=object` 或 `section=project` 和原名称、对象类型 |
 | 租户设置 | `tenant settings get [key]` 读取当前连接租户的设置，包括 `sql-ai-tuning`。`tenant settings set <key> --enabled true\|false --allow-write` 是管理员写操作，按现有写入审批处理。开启 `sql-ai-tuning` 会启用调优日报，调优项目在 MaxAgent 中配置。 |
 | MaxAgent 定时任务 | `schedule maxagent list`、`schedule maxagent get`、`schedule maxagent runs`。详情与执行历史传准确任务 ID |

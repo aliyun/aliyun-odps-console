@@ -11,6 +11,7 @@ from ..exceptions import (
     BackendConnectionError,
     FeatureUnavailableError,
     NotFoundError,
+    PermissionDeniedError,
     ValidationError,
 )
 from .operation_sources import OperationSources
@@ -236,6 +237,41 @@ RESILIENCE_ROWS = {
 }
 
 
+def _same_city_detail_zone_status(api, target, zone_list):
+    action, path, _ = SOURCES["resilience_get"]["disaster-recovery"]
+    path = path.format(project=quote(target["project"], safe=""))
+    try:
+        detail = _source_result(api, action, path, target, {}, allow_missing_data=True)
+    except (BackendConnectionError, FeatureUnavailableError, NotFoundError, PermissionDeniedError):
+        return zone_list
+    value = detail["value"]
+    statuses = value.get("azStatusDetail") if isinstance(value, dict) else None
+    if statuses is None or statuses == {}:
+        return zone_list
+    if (not isinstance(statuses, dict) or value.get("projectName") != target["project"]
+            or value.get("region") not in (None, api.region)):
+        raise BackendConnectionError("The recovery detail did not identify the requested zone scope.",
+                                     context=detail["provenance"])
+    rows = []
+    for zone, item in statuses.items():
+        if not isinstance(item, dict):
+            raise BackendConnectionError("The recovery detail returned invalid zone status.",
+                                         context=detail["provenance"])
+        status = {key: item[key] for key in ("storageAzStatus", "computeAzStatus") if item.get(key) is not None}
+        if (not isinstance(zone, str) or not re.fullmatch(re.escape(api.region) + r"-[a-z0-9-]+", zone)
+                or not status or any(not isinstance(state, str) or not state.strip() for state in status.values())):
+            raise BackendConnectionError("The recovery detail returned invalid zone status.",
+                                         context=detail["provenance"])
+        rows.append({"projectName": target["project"], "region": api.region, "availableZone": zone, "status": status})
+    return {
+        **zone_list,
+        "value": {**(zone_list["value"] or {}), RESILIENCE_ROWS["disaster-zones"]: rows},
+        "coverage": {**zone_list["coverage"], "statusOnly": True},
+        "zoneListProvenance": zone_list["provenance"],
+        "provenance": detail["provenance"],
+    }
+
+
 def _read_resilience(api, section, action, route, target, query, binding, paging, limit):
     if section == "replication-trends" and query["startDate"] > query["endDate"]:
         raise ValidationError("The start day must not follow the end day.")
@@ -251,6 +287,8 @@ def _read_resilience(api, section, action, route, target, query, binding, paging
     if collection_key and (value is None or isinstance(value, dict) and value.get(collection_key) is None):
         receipt["coverage"]["sourceFieldPresent"] = False
         receipt["nextCursor"] = None
+        if section == "disaster-zones":
+            return _same_city_detail_zone_status(api, target, receipt)
         return receipt
     if section == "replication-regions":
         valid = isinstance(value, list) and all(isinstance(region, str) and region for region in value)

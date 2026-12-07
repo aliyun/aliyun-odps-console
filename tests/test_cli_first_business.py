@@ -794,6 +794,39 @@ def test_replication_and_disaster_recovery_reads_keep_project_and_missing_zone_e
         read_details(api, "resilience_get", {"section": "disaster-zones", "project": "fixture"})
 
 
+@pytest.mark.parametrize("project,zone", [
+    ("fixture", "cn-shanghai-f"),
+    ("other", "cn-shanghai-f"),
+    ("fixture", "cn-beijing-f"),
+])
+def test_same_city_zones_fall_back_to_scoped_project_status(project, zone):
+    from maxc_cli.workflows.operation_details import read_details
+
+    detail = {
+        "projectName": project,
+        "azStatusDetail": {zone: {"storageAzStatus": "inuse", "computeAzStatus": "reserved"}},
+    }
+    api = SimpleNamespace(
+        region="cn-shanghai",
+        read=Mock(side_effect=[{"data": {}, "requestId": "zones-id"}, {"data": detail, "requestId": "detail-id"}]),
+        provenance=Mock(side_effect=lambda action, request_id, **_: {"action": action, "requestId": request_id}),
+    )
+    request = {"section": "disaster-zones", "project": "fixture"}
+    if (project, zone) != ("fixture", "cn-shanghai-f"):
+        with pytest.raises(BackendConnectionError):
+            read_details(api, "resilience_get", request)
+        return
+    result = read_details(api, "resilience_get", request)
+    assert result["value"] == {"disasterRecoveriesAvailableZones": [{
+        "projectName": "fixture", "region": "cn-shanghai", "availableZone": "cn-shanghai-f",
+        "status": {"storageAzStatus": "inuse", "computeAzStatus": "reserved"},
+    }]}
+    assert result["provenance"] == {"action": "GetDisasterRecovery", "requestId": "detail-id"}
+    assert result["zoneListProvenance"] == {"action": "ListDisasterRecoveryAz", "requestId": "zones-id"}
+    assert result["coverage"] == {"complete": False, "sourceFieldPresent": False, "statusOnly": True}
+    assert api.read.call_args.args == ("GetDisasterRecovery", "/api/v1/disasterRecoveries/fixture")
+
+
 def test_logview_source_entity_reads_one_exact_source_without_exposing_contents():
     source = {"settings": {"raw": "fixture"}, "sourcexml": "<fixture/>", "script": "fixture SQL"}
     api = SimpleNamespace(

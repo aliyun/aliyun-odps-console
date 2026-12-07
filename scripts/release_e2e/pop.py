@@ -111,6 +111,10 @@ def pop_proxy(root, certificate):
                 data = {"networkLinkInfoList": []}
             elif action == "GetNetworkLink":
                 data = {"name": request.path.rsplit("/", 1)[-1]}
+            elif action == "ListDisasterRecoveryAz" and request.path == "/api/v1/disasterRecoveries/test_dr_status/az" and query == {"region": ["cn-shanghai"]}:
+                data = {}
+            elif action == "GetDisasterRecovery" and request.path == "/api/v1/disasterRecoveries/test_dr_status" and not query:
+                data = {"projectName": "test_dr_status", "azStatusDetail": {"cn-shanghai-f": {"storageAzStatus": "inuse"}}}
             elif action == "QueryQuota":
                 data = {"nickName": "analytics", "name": "analytics", "id": "10001", "tenantId": "123456",
                         "type": "FUXI_OFFLINE", "regionId": "cn-shanghai"}
@@ -202,6 +206,17 @@ def control_plane_commands(cli, proxy, traffic, fe_traffic):
         else:
             check_exchange(cli, name, [*case.get("args", []), "--stdin"], case["wire"], traffic,
                            request=case["request"], allowed=name in allowed_reads)
+    name = "recovery.same-city.zones"
+    project_path = "/api/v1/disasterRecoveries/test_dr_status"
+    data = check_exchange(cli, name, ["--stdin"], [
+        f"GET ListDisasterRecoveryAz {project_path}/az", f"GET GetDisasterRecovery {project_path}",
+    ], traffic, request={"project": "test_dr_status"})
+    zones = (data.get("value") or {}).get("disasterRecoveriesAvailableZones")
+    cli.expect(name, zones == [{"projectName": "test_dr_status", "region": "cn-shanghai",
+                               "availableZone": "cn-shanghai-f", "status": {"storageAzStatus": "inuse"}}]
+               and (data.get("coverage") or {}).get("statusOnly") is True
+               and (data.get("provenance") or {}).get("action") == "GetDisasterRecovery",
+               "Missing verified zone status from exact same-city recovery details")
     for name, case in cases["writes"].items():
         request = case["request"]
         if name == "catalog.schema.create":
