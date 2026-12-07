@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
-- Keep existing scripts using `query <SQL>`, `meta describe`, `meta latest-partition`, and `meta partitions` working with the current query and catalog commands. These invocations retain their Envelope command names.
+- Keep existing scripts using `query <SQL>` (including `--mode cost` and `--mode explain`), `meta describe`, `meta latest-partition`, and `meta partitions` working with the current query and catalog commands. These invocations retain their Envelope command names.
 - Return a successful `no_data` result when the Quota demand service returns an empty analysis ID. Explain which CU history is needed and retain the source request ID.
 - Use the same MaxC connection region for identity, data-plane calls, and signed OpenAPI operations. The Alibaba Cloud CLI profile supplies a region only when MaxC has none.
 - Include the runtime dependencies for signed OpenAPI and structured writes in the release bundles.

@@ -17,7 +17,7 @@ SUBJECTS = {
 }
 
 
-def organize_commands(parser, original):
+def organize_commands(parser, original, *, legacy_query=False):
     """Mount each shared argument definition at its public path."""
     definitions = {}
     _collect(original, (), definitions)
@@ -44,8 +44,11 @@ def organize_commands(parser, original):
             "explain": "Show the SQL execution plan",
             "validate": "Compile and validate a SQL statement",
         }[mode]
-        target = _mount(groups, path, parent, "query", description, copy_description=False)
-        target.set_defaults(fixed_query_mode=mode)
+        use_legacy_mode = legacy_query and mode == "run"
+        target = _mount(groups, path, parent, "query", description, copy_description=False,
+                        keep_query_mode=use_legacy_mode)
+        if not use_legacy_mode:
+            target.set_defaults(fixed_query_mode=mode)
         if mode != "run":
             target.set_defaults(manifest_operation=path)
     for kind, summary in SUBJECTS.items():
@@ -98,7 +101,7 @@ def _add_groups(parser):
     }
 
 
-def _mount(groups, path, original, source, summary, *, copy_description=True):
+def _mount(groups, path, original, source, summary, *, copy_description=True, keep_query_mode=False):
     parts = path.split(".")
     for length in range(1, len(parts) - 1):
         parent_name = ".".join(parts[:length])
@@ -116,7 +119,7 @@ def _mount(groups, path, original, source, summary, *, copy_description=True):
     options = copy.copy(original)
     def included(action):
         return (not isinstance(action, argparse._SubParsersAction) and action.dest != "help"
-                and not (source == "query" and action.dest == "mode"))
+                and not (source == "query" and action.dest == "mode" and not keep_query_mode))
 
     options._actions = [copy.copy(action) for action in original._actions if included(action)]
     copied_actions = dict(zip((action for action in original._actions if included(action)), options._actions))

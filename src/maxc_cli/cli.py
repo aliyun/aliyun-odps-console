@@ -150,7 +150,7 @@ def _split_global_flags(argv: list[str]) -> tuple[list[str], list[str]]:
     return hoisted, rest
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_parser(*, legacy_query: bool = False) -> argparse.ArgumentParser:
     # Runtime code and reported version must come from the same source. Using
     # importlib.metadata here can pick up an unrelated older installation when
     # running from a checkout or an Alibaba Cloud CLI bundle.
@@ -212,7 +212,7 @@ def build_parser() -> argparse.ArgumentParser:
     schedule.register(subparsers)
     storage.register(subparsers)
 
-    organize_commands(parser, subparsers)
+    organize_commands(parser, subparsers, legacy_query=legacy_query)
     return parser
 
 
@@ -531,10 +531,10 @@ def _run(
 ) -> int:
     stdout = stdout or sys.stdout
     stderr = stderr or sys.stderr
-    parser = build_parser()
     original_argv = list(argv) if argv is not None else list(sys.argv[1:])
     globals_argv, command_argv = _split_global_flags(original_argv)
     command_argv, legacy_command = expand_legacy_invocation(command_argv)
+    parser = build_parser(legacy_query=legacy_command == "query")
     argv_list = globals_argv + command_argv
     preparse_format = _argv_requested_output_format(argv_list)
     if preparse_format in {"json", "csv", "ndjson"}:
@@ -561,6 +561,8 @@ def _run(
     if "--json" in argv_list:
         args.json = True
     resolve_command_view(args)
+    if legacy_command == "query" and args.mode != "run":
+        legacy_command = args.public_command = f"query.{args.mode}"
     public_command.set(legacy_command or getattr(args, "public_command", None))
     from .backends.request_context import set_agent_user_agent
     command_name = _command_name(args)

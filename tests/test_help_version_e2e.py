@@ -241,8 +241,9 @@ def test_legacy_high_usage_entry_points_reach_current_leaf_help(legacy: list[str
     assert f"maxc {current}" in result.stdout
 
 
-def test_legacy_query_requires_the_current_write_opt_in() -> None:
-    result = _run(["query", "DROP TABLE fixture", "--force", "--json"])
+@pytest.mark.parametrize("mode", [[], ["--mode", "run"]])
+def test_legacy_query_requires_the_current_write_opt_in(mode: list[str]) -> None:
+    result = _run(["query", "DROP TABLE fixture", *mode, "--force", "--json"])
     envelope = json.loads(result.stdout)
     assert result.returncode == 2
     assert envelope["command"] == "query"

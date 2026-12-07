@@ -327,13 +327,15 @@ def compare_manifest(cli, baseline, manifest):
 
 def legacy_commands(cli):
     sql = "SELECT 7 AS e2e_value"
-    for current, legacy, arguments, field, stdin in (
-        ("query.run", "query", [sql], "rows", None),
-        ("query.run", "query", ["--stdin"], "rows", sql),
-        ("query.run", "query", ["--", sql], "rows", None),
-        ("catalog.table.describe", "meta describe", ["demo"], "table", None),
-        ("catalog.partition.latest", "meta latest-partition", ["events"], "partition", None),
-        ("catalog.partition.list", "meta partitions", ["events"], "partitions", None),
+    for current, legacy, arguments, command, field, stdin in (
+        ("query.run", "query", [sql], "query", "rows", None),
+        ("query.run", "query", ["--stdin"], "query", "rows", sql),
+        ("query.run", "query", ["--", sql], "query", "rows", None),
+        ("query.cost", "query", [sql, "--mode", "cost"], "query cost", "analysis", None),
+        ("query.explain", "query", ["--mode=explain", "--stdin"], "query explain", "analysis", sql),
+        ("catalog.table.describe", "meta describe", ["demo"], "meta describe", "table", None),
+        ("catalog.partition.latest", "meta latest-partition", ["events"], "meta latest-partition", "partition", None),
+        ("catalog.partition.list", "meta partitions", ["events"], "meta partitions", "partitions", None),
     ):
         result = cli.process(current, [*legacy.split(), "--json", *arguments], input_text=stdin)
         try:
@@ -344,7 +346,7 @@ def legacy_commands(cli):
         data = payload.get("data") or {}
         cli.expect(current, result.returncode == 0 and payload.get("status") == "success",
                    f"Legacy invocation {legacy} failed")
-        cli.expect(current, payload.get("command") == legacy, f"Legacy envelope command changed for {legacy}")
+        cli.expect(current, payload.get("command") == command, f"Legacy envelope command changed for {command}")
         if field == "rows":
             cli.expect(current, (data.get("result") or {}).get("rows") == [{"e2e_value": 7}],
                        "Legacy query did not return the expected row")
