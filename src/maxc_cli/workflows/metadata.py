@@ -849,7 +849,7 @@ def meta_search_columns(
         source = "cache_required"
         warnings = [
             "Column search requires a metadata cache. "
-            "Run `maxc meta cache build` first, then retry `maxc meta search-columns`.",
+            "Run `maxc catalog cache build` first, then retry `maxc catalog column search`.",
         ]
 
     original_total = len(matches)

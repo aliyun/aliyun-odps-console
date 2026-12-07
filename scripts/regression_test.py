@@ -195,6 +195,7 @@ def job_commands(cli):
                    "Cancellation was not visible in job status")
     except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
         cli.fail("job.cancel", type(exc).__name__)
+    return job_id
 
 
 def local_business_commands(cli):
@@ -325,7 +326,7 @@ def compare_manifest(cli, baseline, manifest):
     return False
 
 
-def legacy_commands(cli):
+def legacy_commands(cli, job_id):
     sql = "SELECT 7 AS e2e_value"
     for current, legacy, arguments, command, field, stdin in (
         ("query.run", "query", [sql], "query", "rows", None),
@@ -337,8 +338,15 @@ def legacy_commands(cli):
         ("catalog.table.freshness", "meta freshness", ["events"], "meta freshness", "freshness", None),
         ("catalog.partition.latest", "meta latest-partition", ["events"], "meta latest-partition", "partition", None),
         ("catalog.partition.list", "meta partitions", ["events"], "meta partitions", "partitions", None),
+        ("catalog.schema.list", "meta list-schemas", [], "meta list-schemas", "schemas", None),
         ("catalog.table.list", "meta list-tables", ["--limit", "1"], "meta list-tables", "tables", None),
         ("catalog.table.search", "meta search", ["demo", "--limit", "1"], "meta search", "search", None),
+        ("catalog.column.search", "meta search-columns", ["id"], "meta search-columns", "search", None),
+        ("permission.can-i", "auth can-i", ["--table", "demo", "--operation", "Select"],
+         "auth can-i", "authorization", None),
+        ("job.task.detail", "job task-detail", [job_id], "job task-detail", "detail", None),
+        ("job.task.summary", "job task-summary", [job_id], "job task-summary", "summary", None),
+        ("query.submit", "job submit", ["--stdin"], "job submit", "job_id", sql),
     ):
         result = cli.process(current, [*legacy.split(), "--json", *arguments], input_text=stdin)
         try:
@@ -347,7 +355,8 @@ def legacy_commands(cli):
             cli.fail(current, f"Legacy invocation {legacy} did not return a JSON envelope")
             continue
         data = payload.get("data") or {}
-        cli.expect(current, result.returncode == 0 and payload.get("status") == "success",
+        statuses = ("success", "pending") if current == "query.submit" else ("success",)
+        cli.expect(current, result.returncode == 0 and payload.get("status") in statuses,
                    f"Legacy invocation {legacy} failed")
         cli.expect(current, payload.get("command") == command, f"Legacy envelope command changed for {command}")
         if field == "rows":
@@ -393,8 +402,8 @@ def acceptance(executable, root, upstream, expected_version, baseline=None):
         local_commands(cli, endpoint)
         local_business_commands(cli)
         data_commands(cli)
-        job_commands(cli)
-        legacy_commands(cli)
+        job_id = job_commands(cli)
+        legacy_commands(cli, job_id)
         remote_commands(cli)
         native_commands(cli)
         control_plane_commands(cli, proxy, pop_traffic, fe_traffic)

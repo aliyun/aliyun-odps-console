@@ -302,8 +302,11 @@ SECTION_COMMANDS = {
 
 QUERY_MODES = ("run", "cost", "explain", "validate")
 
-_LEGACY_METADATA_COMMANDS = frozenset({
-    "describe", "freshness", "latest-partition", "list-tables", "partitions", "search",
+_LEGACY_COMMANDS = frozenset({
+    "auth.can-i",
+    "job.submit", "job.task-detail", "job.task-summary",
+    "meta.describe", "meta.freshness", "meta.latest-partition", "meta.list-schemas",
+    "meta.list-tables", "meta.partitions", "meta.search", "meta.search-columns",
 })
 
 
@@ -312,8 +315,8 @@ def expand_legacy_invocation(argv: list[str]) -> tuple[list[str], str | None]:
     if len(argv) < 2:
         return argv, None
     group, name, *arguments = argv
-    if group == "meta" and name in _LEGACY_METADATA_COMMANDS:
-        legacy = f"meta.{name}"
+    legacy = f"{group}.{name}"
+    if legacy in _LEGACY_COMMANDS:
         return [*COMMANDS[legacy].split("."), *arguments], legacy
     if group == "query" and name not in (*QUERY_MODES, "submit", "-h", "--help"):
         return ["query", "run", name, *arguments], "query"

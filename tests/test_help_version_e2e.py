@@ -228,12 +228,18 @@ def test_public_help_does_not_advertise_retired_command_paths() -> None:
         (["query", "SELECT", "1"], "query run"),
         (["query", "--stdin"], "query run"),
         (["query", "--file=fixture.sql"], "query run"),
+        (["auth", "can-i"], "permission can-i"),
+        (["job", "submit"], "query submit"),
+        (["job", "task-detail"], "job task detail"),
+        (["job", "task-summary"], "job task summary"),
         (["meta", "describe"], "catalog table describe"),
         (["meta", "freshness"], "catalog table freshness"),
         (["meta", "latest-partition"], "catalog partition latest"),
+        (["meta", "list-schemas"], "catalog schema list"),
         (["meta", "list-tables"], "catalog table list"),
         (["meta", "partitions"], "catalog partition list"),
         (["meta", "search"], "catalog table search"),
+        (["meta", "search-columns"], "catalog column search"),
     ],
 )
 def test_legacy_high_usage_entry_points_reach_current_leaf_help(legacy: list[str], current: str) -> None:
@@ -250,4 +256,12 @@ def test_legacy_query_requires_the_current_write_opt_in(mode: list[str]) -> None
     envelope = json.loads(result.stdout)
     assert result.returncode == 2
     assert envelope["command"] == "query"
+    assert envelope["error"]["code"] == "WRITE_OPT_IN_REQUIRED"
+
+
+def test_legacy_job_submit_requires_the_current_write_opt_in() -> None:
+    result = _run(["job", "submit", "DROP TABLE fixture", "--force", "--json"])
+    envelope = json.loads(result.stdout)
+    assert result.returncode == 2
+    assert envelope["command"] == "job submit"
     assert envelope["error"]["code"] == "WRITE_OPT_IN_REQUIRED"

@@ -12,7 +12,7 @@ from maxc_cli.models import Envelope
 @pytest.mark.parametrize(
     "argv",
     [
-        ["meta", "list-functions"], ["auth", "can-i"], ["job", "submit"],
+        ["meta", "list-functions"],
         ["schedule", "list"], ["docs", "ask"], ["kb", "ask"],
         ["agent", "skill"], ["mcp", "serve"],
     ],
