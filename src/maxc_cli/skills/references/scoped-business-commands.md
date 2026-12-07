@@ -63,7 +63,7 @@ Send structured requests using `--stdin --json` or `--file request.json --json`.
 | 计算计量与存储趋势、分区、建议依据 | `billing metering --stdin`、`storage trend --stdin`、`storage summary --stdin` 或 `storage compare --stdin`。计算计量的 `instances` 节可以传入精确的 `instanceId`，沿用原项目和窗口。 |
 | 精确分区存储快照 | `storage partition get --stdin`，传 `project`、`schema`、`table`、`date` 和原始 `partitionName`。按回执区分命中、快照未收录和来源覆盖未知。 |
 | 自动聚簇、物化视图、租户和项目权限 | `optimize auto-cluster get`、`optimize materialized-view get`、`permission audit project` |
-| 指定项目的 MV 推荐详情 | `optimize materialized-view recommendations --view project-detail --stdin`，传 `project` 和已有推荐 `id`，用户指定推荐日期时传 `createDate`。 |
+| 指定项目的 MV 推荐详情 | `optimize materialized-view recommendations --view project-detail --stdin`。必填 `project`、推荐 `id` 和 `createDate`。从推荐清单对应条目的 `recommendDate` 取得日期。两个详情视图均使用该日期。 |
 | SQL AI Tuning | `optimize sql stats`、`optimize sql savings-ranking` 或 `optimize sql top-jobs`，使用 `--stdin` 传北京时间业务日 `bizDate=yyyyMMdd`。来源按当前认证账号，无法限定单个项目。实际已上报 CU 净节省保持源单位。 |
 | Tunnel 摘要 | `data tunnel metrics --summary slot/throughput/request --stdin --json`，从三种模式中选一种，输入准确 `project` 和/或 `quota` 与 `window`。只有同一采样点的分子和有效分母参与比率计算 |
 | 精确作业诊断 | `job diagnose --stdin --allow-write --json` 接收原问题、原实例或 LogView 和所属项目，由 Gateway 返回证据与结论状态 |

@@ -63,8 +63,8 @@ SOURCES = {
         "auto-trend": ("GetAutoMvUtilityTrendByProject", "/api/v2/projects/{project}/autoMv/trend", "from* to* type* isAccumulate*"),
         "auto-utility": ("GetAutoMvUtilityByProject", "/api/v2/projects/{project}/autoMv/utility", "from* to*"),
         "tenant-auto-utility": ("GetAutoMvUtility", "/api/v2/projects/autoMv/utility", "from* to*"),
-        "recommendation": ("GetMvRecommendationByProject", "/api/v2/mvRecommendations/{id}/projects/{project}", "createDate"),
-        "project-recommendation": ("GetProjectMvRecommendation", "/api/v2/projects/{project}/mvRecommendations/{id}", "createDate"),
+        "recommendation": ("GetMvRecommendationByProject", "/api/v2/mvRecommendations/{id}/projects/{project}", "createDate*"),
+        "project-recommendation": ("GetProjectMvRecommendation", "/api/v2/projects/{project}/mvRecommendations/{id}", "createDate*"),
         "recommendation-utility": ("GetMvRecommendationsUtilityByProject", "/api/v2/projects/{project}/mvRecommendationsUtility", ""),
         "tenant-recommendation-utility": ("GetMvRecommendationsUtility", "/api/v2/projects/mvRecommendationsUtility", ""),
         "recommendation-projects": ("GetMvRecommendation", "/api/v2/mvRecommendations/{id}/projects", "@number"),
@@ -167,7 +167,7 @@ def _query_value(key, value, *, compact_date=False):
             parsed = date.fromisoformat(value if "-" in value else f"{value[:4]}-{value[4:6]}-{value[6:]}")
         except ValueError as exc:
             raise ValidationError(f"{key} must be a valid source date.") from exc
-        if compact_date or key in {"from", "to"}:
+        if compact_date or key in {"from", "to", "createDate"}:
             return parsed.strftime("%Y%m%d")
     else:
         path_id(value) if key != "quotaPath" else _quota_path(value)

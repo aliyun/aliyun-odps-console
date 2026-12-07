@@ -2153,11 +2153,33 @@ def test_exact_storage_partition_uses_complete_page_and_exact_raw_identifier():
     assert receipt["value"]["partition"]["size"] == 0
 
 
+@pytest.mark.parametrize(("section", "action"), [
+    ("recommendation", "GetMvRecommendationByProject"),
+    ("project-recommendation", "GetProjectMvRecommendation"),
+])
+def test_mv_recommendation_details_require_source_date(section, action):
+    from maxc_cli.workflows.operation_details import read_details
+
+    api = Mock(region="cn-shanghai")
+    request = {"section": section, "project": "my_proj", "id": "recommendation-id"}
+    with pytest.raises(ValidationError, match="Supply createDate"):
+        read_details(api, "mv_details_get", request)
+    api.read.assert_not_called()
+
+    api.read.return_value = {"data": {"id": request["id"], "projectLocated": request["project"]}}
+    for source_date in ("20261207", "2026-12-07"):
+        result = read_details(api, "mv_details_get", {**request, "createDate": source_date})
+        assert result["value"]["id"] == request["id"]
+        assert api.read.call_args.args[0] == action
+        assert api.read.call_args.kwargs["query"] == {"createDate": "20261207"}
+
+
 def test_exact_project_mv_recommendation_preserves_missing_data_and_source_scope():
     from maxc_cli.workflows.operation_details import read_details
 
     api = Mock(region="cn-shanghai")
-    request = {"section": "project-recommendation", "project": "my_proj", "id": "recommendation-id"}
+    request = {"section": "project-recommendation", "project": "my_proj", "id": "recommendation-id",
+               "createDate": "20261207"}
     api.read.return_value = {}
     assert read_details(api, "mv_details_get", request)["status"] == "not_returned"
     assert api.read.call_args.args == (

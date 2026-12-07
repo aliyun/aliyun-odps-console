@@ -13,6 +13,11 @@ HOSTS = {"maxcompute.cn-shanghai.aliyuncs.com", "business.aliyuncs.com"}
 REQUEST_ID = "fixture-pop-verified"
 CASES_FILE = Path(__file__).with_name("pop_cases.json")
 DIAGNOSIS = {"projectName": "test_project", "instanceId": "fixture-job", "jobInsightId": "fixture-diagnosis"}
+MV_RECOMMENDATION = {"id": "fixture-recommendation", "projectLocated": "test_project"}
+MV_DETAIL_ROUTES = {
+    "detail": ("GetMvRecommendationByProject", "/api/v2/mvRecommendations/fixture-recommendation/projects/test_project"),
+    "project-detail": ("GetProjectMvRecommendation", "/api/v2/projects/test_project/mvRecommendations/fixture-recommendation"),
+}
 TOKEN = "ACS3-HMAC-SHA256 Credential=fixture,"
 FIXTURE_USER_AGENT = "AlibabaCloud-Agent-Skills/alibabacloud-maxcompute-cli/0123456789abcdef0123456789abcdef"
 
@@ -115,6 +120,8 @@ def pop_proxy(root, certificate):
                 data = {}
             elif action == "GetDisasterRecovery" and request.path == "/api/v1/disasterRecoveries/test_dr_status" and not query:
                 data = {"projectName": "test_dr_status", "azStatusDetail": {"cn-shanghai-f": {"storageAzStatus": "inuse"}}}
+            elif (action, request.path) in MV_DETAIL_ROUTES.values() and query == {"createDate": ["20260107"]}:
+                data = MV_RECOMMENDATION
             elif action == "QueryQuota":
                 data = {"nickName": "analytics", "name": "analytics", "id": "10001", "tenantId": "123456",
                         "type": "FUXI_OFFLINE", "regionId": "cn-shanghai"}
@@ -217,6 +224,18 @@ def control_plane_commands(cli, proxy, traffic, fe_traffic):
                and (data.get("coverage") or {}).get("statusOnly") is True
                and (data.get("provenance") or {}).get("action") == "GetDisasterRecovery",
                "Missing verified zone status from exact same-city recovery details")
+    name = "optimize.materialized-view.recommendations"
+    target = {"project": MV_RECOMMENDATION["projectLocated"], "id": MV_RECOMMENDATION["id"]}
+    for view, (action, path) in MV_DETAIL_ROUTES.items():
+        args = ["--view", view, "--stdin"]
+        start = len(traffic)
+        rejected = cli.process(name, [*name.split("."), *args, "--json"], input_text=json.dumps(target))
+        error = json.loads(rejected.stdout).get("error") or {}
+        cli.expect(name, rejected.returncode != 0 and error.get("code") == "VALIDATION_ERROR"
+                   and len(traffic) == start, "An undated recommendation detail reached the source")
+        data = check_exchange(cli, name, args, [f"GET {action} {path}"], traffic,
+                              request={**target, "createDate": "2026-01-07"})
+        cli.expect(name, data.get("value") == MV_RECOMMENDATION, "The dated recommendation did not match")
     for name, case in cases["writes"].items():
         request = case["request"]
         if name == "catalog.schema.create":
