@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
+- Recover settlement records omitted by BSS's exact lookup by checking pages for the same account, product, and billing cycle.
 - Validate the recommendation date before fetching materialized view recommendation details and accept both compact and ISO calendar dates.
 - Preserve the Envelope command names and support existing scripts using `query <SQL>` (including `--mode cost` and `--mode explain`) and `meta describe`, `meta latest-partition`, `meta partitions`, `meta freshness`, `meta search`, and `meta list-tables`.
 - Return a successful `no_data` result when the Quota demand service returns an empty analysis ID. Explain which CU history is needed and retain the source request ID.

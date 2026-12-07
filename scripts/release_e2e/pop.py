@@ -20,6 +20,24 @@ MV_DETAIL_ROUTES = {
 }
 TOKEN = "ACS3-HMAC-SHA256 Credential=fixture,"
 FIXTURE_USER_AGENT = "AlibabaCloud-Agent-Skills/alibabacloud-maxcompute-cli/0123456789abcdef0123456789abcdef"
+SETTLEMENT = {"billingCycle": "2026-11", "recordId": "fixture-settlement", "page": {"limit": 1}}
+
+
+def settlement_page(query):
+    base = {"BillOwnerId": ["123456"], "BillingCycle": [SETTLEMENT["billingCycle"]], "MaxResults": ["1"]}
+    product = {**base, "ProductCode": ["fixture-product"], "IsHideZeroCharge": ["false"]}
+    entry = {"PipCode": "fixture-product", "RecordID": SETTLEMENT["recordId"], "OwnerID": "123456",
+             "Currency": "CNY", "PretaxGrossAmount": 0}
+    if query == {**base, "RecordID": [SETTLEMENT["recordId"]]}:
+        rows, next_token = [], None
+    elif query == product:
+        rows, next_token = [{**entry, "OwnerID": "654321"}], "fixture-next"
+    elif query == {**product, "NextToken": ["fixture-next"]}:
+        rows, next_token = [entry], None
+    else:
+        return None
+    return {"RequestId": REQUEST_ID,
+            "Data": {"BillingCycle": SETTLEMENT["billingCycle"], "Items": {"Item": rows}, "NextToken": next_token}}
 
 
 @contextmanager
@@ -129,6 +147,9 @@ def pop_proxy(root, certificate):
                 data = {"projectName": "test_dr_status", "azStatusDetail": {"cn-shanghai-f": {"storageAzStatus": "inuse"}}}
             elif (action, request.path) in MV_DETAIL_ROUTES.values() and query == {"createDate": ["20260107"]}:
                 data = MV_RECOMMENDATION
+            elif action == "QuerySettleBill" and (settlement := settlement_page(query)) is not None:
+                self.respond(settlement)
+                return
             elif action == "QueryQuota":
                 data = {"nickName": "analytics", "name": "analytics", "id": "10001", "tenantId": "123456",
                         "type": "FUXI_OFFLINE", "regionId": "cn-shanghai"}
@@ -220,6 +241,18 @@ def control_plane_commands(cli, proxy, traffic, fe_traffic):
         else:
             check_exchange(cli, name, [*case.get("args", []), "--stdin"], case["wire"], traffic,
                            request=case["request"], allowed=name in allowed_reads)
+    name = "billing.settlement.get"
+    wire = "POST QuerySettleBill /"
+    first = check_exchange(cli, name, ["--stdin"], [wire, wire], traffic, request=SETTLEMENT)
+    cli.expect(name, first.get("entries") == [] and bool(first.get("nextCursor")),
+               "A product page must suppress wrong-account rows and keep the continuation")
+    final = check_exchange(cli, name, ["--stdin"], [wire], traffic,
+                           request={**SETTLEMENT, "page": {**SETTLEMENT["page"], "cursor": first.get("nextCursor")}})
+    rows = final.get("entries") or []
+    cli.expect(name, len(rows) == 1 and rows[0].get("recordId") == SETTLEMENT["recordId"]
+               and rows[0].get("amounts", {}).get("original") == "0" and final.get("nextCursor") is None
+               and (final.get("provenance") or {}).get("requestId") == REQUEST_ID,
+               "The settlement continuation must return the exact zero-charge record and source receipt")
     name = "recovery.same-city.zones"
     project_path = "/api/v1/disasterRecoveries/test_dr_status"
     data = check_exchange(cli, name, ["--stdin"], [

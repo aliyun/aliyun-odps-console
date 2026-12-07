@@ -6,12 +6,19 @@ import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time
+from hashlib import sha256
 from itertools import islice
 from urllib.parse import quote
 
 from ..backends.fe.errors import translate_odps_error
 from ..backends.pop.diagnosis import read_sql_job_diagnosis
-from ..contracts.pagination import collection_cursor, collection_offset, source_cursor, source_token
+from ..contracts.pagination import (
+    collection_cursor,
+    collection_offset,
+    source_continuation,
+    source_cursor,
+    source_token,
+)
 from ..contracts.timezones import configured_timezone, localize, timezone_from_name
 from ..exceptions import (
     BackendConnectionError,
@@ -49,6 +56,7 @@ LOGVIEW_HISTORY_FIELDS = {
     "operation-history": ("description", "time", "yunAccount", "nickName"),
 }
 LOGVIEW_DETAILS_SECTIONS = frozenset(LOGVIEW_HISTORY_FIELDS) | {"job-graph"}
+SETTLEMENT_PRODUCT_PAGE = sha256(b"QuerySettleBill:ProductCode").hexdigest()
 
 
 def fields(value, allowed):
@@ -1399,22 +1407,37 @@ class OperationWorkflows:
         owner = self.semantic_namespace()
         limit, cursor = page(request.get("page"))
         scope = [operation, owner, pip_code, kind, identifier, cycle, billing_date, limit]
-        token = source_token(cursor, scope)
+        token, state = source_continuation(cursor, scope)
+        if state is not None and (instance or state != SETTLEMENT_PRODUCT_PAGE):
+            raise ValidationError("Use the source continuation from the same billing lookup.")
         params = {"BillOwnerId": owner, "BillingCycle": cycle, "MaxResults": limit, "NextToken": token}
+        product_params = {**params, "ProductCode": pip_code, "IsHideZeroCharge": False}
+        action = "DescribeInstanceBill" if instance else "QuerySettleBill"
+
+        def read_page(query):
+            response = api.read(action, "/", service="bss", method="POST", query=query)
+            data = response.get("Data")
+            if not isinstance(data, dict) or data.get("BillingCycle") != cycle:
+                raise BackendConnectionError("The billing source did not identify the requested cycle.")
+            items = data.get("Items")
+            if isinstance(items, dict):
+                items = items.get("Item")
+            return response_list({"entries": items}, "entries", limit), data.get("NextToken"), response.get("RequestId")
+
         if instance:
             params.update(InstanceID=identifier, PipCode=pip_code, IsBillingItem=True,
                           Granularity="DAILY" if billing_date else "MONTHLY", BillingDate=billing_date)
-        else:
+        elif state is None:
             params["RecordID"] = identifier
-        action = "DescribeInstanceBill" if instance else "QuerySettleBill"
-        result = api.read(action, "/", service="bss", method="POST", query=params)
-        data = result.get("Data")
-        if not isinstance(data, dict) or data.get("BillingCycle") != cycle:
-            raise BackendConnectionError("The billing source did not identify the requested cycle.")
-        rows = data.get("Items")
-        if isinstance(rows, dict):
-            rows = rows.get("Item")
-        rows = response_list({"entries": rows}, "entries", limit)
+        rows, next_token, request_id = read_page(product_params if state else params)
+        # Some BSS records appear on product pages even when the exact lookup is empty.
+        if not instance and cursor is None and not rows and next_token in (None, ""):
+            rows, next_token, request_id = read_page(product_params)
+            state = SETTLEMENT_PRODUCT_PAGE
+        if state:
+            rows = [row for row in rows if row.get("RecordID") == identifier and row.get("PipCode") == pip_code
+                    and str(row.get("OwnerID")) == owner]
+
         entries = []
         amount_fields = {
             "original": "PretaxGrossAmount", "discount": "InvoiceDiscount", "payable": "PretaxAmount",
@@ -1436,18 +1459,18 @@ class OperationWorkflows:
         return {
             "basis": "instance_bill" if instance else "settlement_bill",
             "target": {"kind": kind, key: identifier, "billingCycle": cycle, "billingDate": billing_date},
-            "entries": entries, "nextCursor": self._ops_next_token(data.get("NextToken"), token, scope),
+            "entries": entries, "nextCursor": self._ops_next_token(next_token, token, scope, state=state),
             "coverage": {"complete": False},
-            "provenance": api.provenance(action, result.get("RequestId"), service="BSS OpenAPI"),
+            "provenance": api.provenance(action, request_id, service="BSS OpenAPI"),
         }
 
     @staticmethod
-    def _ops_next_token(value, previous, scope):
+    def _ops_next_token(value, previous, scope, *, state=None):
         if value in (None, ""):
             return None
         if not isinstance(value, str) or len(value) > 4096 or value == previous:
             raise BackendConnectionError("The source returned an invalid or repeated continuation.")
-        return source_cursor(value, scope)
+        return source_cursor(value, scope, state=state)
 
     def _ops_storage(self, api, operation, request):
         usage = operation == "storage_usage_query"

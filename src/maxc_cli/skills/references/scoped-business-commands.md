@@ -76,6 +76,8 @@ Use `billing daily-summary --stdin --json` for daily totals and grouped details 
 
 Both `billing estimate` and `billing daily-summary` require `TIMEZONE` to match the billing source's IANA zone. For a source that uses `Asia/Shanghai`, `"window":{"start":"2026-01-01","end":"2026-01-02","timezone":"Asia/Shanghai"}` selects one billing day. If supplied, `window.timezone` must match `TIMEZONE`. For `billing metering`, use ordinary time-window rules. `billing instance get` and `billing settlement get` use the source billing cycle and date as supplied.
 
+When the BSS record lookup returns no entries, `billing settlement get` reads a page for the same product, account, and billing cycle. It returns only records that match the requested ID and confirmed account. Use `page.cursor` with the returned `nextCursor` and the original request, even when the current page contains no matches.
+
 Use `job logview save <instance> --project <project> --kind source-xml --output source.xml --json` for the original XML. Select `source-entity` for JSON with the source XML, script and settings, `result` for LogView result JSON when its source permits export, or `worker-details` for the original LogView detail matrix with Job, Task and Worker records. These commands return attachment receipts with source request IDs.
 
 For project controls, use `project list --view inventory --stdin --json` with a project name `prefix` or exact `quotaNickName`, and an optional page for a regional source project inventory. Use `permission user get --stdin --json` with the exact `project` and source `userId` for a single project user.
