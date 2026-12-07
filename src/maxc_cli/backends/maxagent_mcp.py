@@ -28,6 +28,7 @@ from http.client import HTTPException
 from typing import Any, Callable
 from uuid import uuid4
 
+from .enterprise_tls import https_context
 from .request_context import outbound_http_user_agent
 
 # --- CatalogAPI token issuance ------------------------------------------------
@@ -217,7 +218,9 @@ class McpHttpClient:
         self._tokens = token_provider
         self._timeout = timeout
         self._client = (client_name, client_version)
-        self._opener = opener or urllib.request.build_opener()
+        self._opener = opener or urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=https_context())
+        )
         self._next_id = 0
 
     @property

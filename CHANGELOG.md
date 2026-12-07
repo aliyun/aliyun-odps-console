@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Fixed
+- Require PyODPS 0.13.2 or newer for Catalog connections and native project writes with per-client retry control.
+- Load configured TLS trust anchors explicitly for OAuth and remote MCP on Python runtimes that do not pick them up automatically.
 - Return an empty recommendation utility with its source receipt when MaxCompute has no estimate for the requested project.
 - Recover settlement records omitted by BSS's exact lookup by checking pages for the same account, product, and billing cycle.
 - Validate the recommendation date before fetching materialized view recommendation details and accept both compact and ISO calendar dates.

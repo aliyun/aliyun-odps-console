@@ -173,9 +173,9 @@ def https_context() -> ssl.SSLContext:
             context.load_default_certs()
         except Exception:
             pass
-        for path in _SYSTEM_CA_FILES:
+        for path in (*_SYSTEM_CA_FILES, merged_ca_bundle_path()):
             try:
-                if os.path.isfile(path):
+                if path and os.path.isfile(path):
                     context.load_verify_locations(cafile=path)
             except Exception:
                 continue

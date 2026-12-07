@@ -42,7 +42,7 @@ setup(
         "alibabacloud-tea-openapi>=0.4.8,<0.5",
         "jsonschema>=4.18,<5",
         "PyYAML>=5.4",
-        "pyodps>=0.12.0",
+        "pyodps>=0.13.2",
         "tzdata>=2025.2",
     ],
     entry_points={

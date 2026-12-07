@@ -6,6 +6,7 @@ import os
 import ssl
 import urllib.error
 import urllib.request
+from unittest.mock import Mock
 
 import pytest
 
@@ -138,6 +139,18 @@ def test_https_context_keeps_verification_strict() -> None:
     context = enterprise_tls.https_context()
     assert context.verify_mode == ssl.CERT_REQUIRED
     assert context.check_hostname is True
+
+
+def test_https_context_loads_configured_anchors_explicitly(tmp_path, monkeypatch) -> None:
+    bundle = tmp_path / "merged.pem"
+    bundle.touch()
+    context = Mock(spec=ssl.SSLContext)
+    monkeypatch.setattr(enterprise_tls, "_SYSTEM_CA_FILES", ())
+    monkeypatch.setattr(enterprise_tls, "merged_ca_bundle_path", lambda: str(bundle))
+    monkeypatch.setattr(enterprise_tls.ssl, "create_default_context", lambda: context)
+
+    assert enterprise_tls.https_context() is context
+    context.load_verify_locations.assert_called_once_with(cafile=str(bundle))
 
 
 def _fake_stock(monkeypatch) -> None:

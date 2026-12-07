@@ -90,7 +90,7 @@ def diagnosis_cli(tmp_path, monkeypatch):
             requests.append(request)
             return respond(json.loads(request.data))
 
-        monkeypatch.setattr(mcp.urllib.request, "build_opener", lambda: SimpleNamespace(open=open_request))
+        monkeypatch.setattr(mcp.urllib.request, "build_opener", lambda *_handlers: SimpleNamespace(open=open_request))
         flags = ["--config", str(config)] if explicit_config else []
         if allow_write:
             flags.append("--allow-write")
