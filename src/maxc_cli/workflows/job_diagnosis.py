@@ -112,7 +112,8 @@ def run_native_job_diagnosis(api, target, *, diagnosis_id=None, on_progress=None
             return Envelope(command="job.diagnose", status="failure", data=data, metadata=metadata,
                             error=ErrorPayload(code="NATIVE_DIAGNOSIS_FAILED", message="The native diagnosis failed.",
                                                suggestion=None, recoverable=False))
-        if status != "InProgress":
+        # The first exact-ID read can contain only the task identity while it initializes.
+        if status != "InProgress" and (status is not None or scene_results is not None):
             raise BackendConnectionError("TopConsole returned an unknown diagnostic status.", recoverable=False,
                                          context={**source, "diagnosisId": diagnosis_id, "target": target})
         remaining = deadline - monotonic()

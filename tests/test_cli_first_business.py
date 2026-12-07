@@ -2645,19 +2645,19 @@ def test_native_diagnosis_does_not_duplicate_an_unverified_trigger(tmp_path, mon
     api.maxcompute.assert_not_called()
 
 
-@pytest.mark.parametrize(("source_status", "expected"), [("InProgress", "pending"), ("Failed", "failure")])
+@pytest.mark.parametrize(("source_status", "expected"), [("InProgress", "pending"), ("Failed", "failure"), (None, "pending")])
 def test_native_diagnosis_keeps_pending_and_failed_distinct(source_status, expected, monkeypatch):
     from maxc_cli.workflows.job_diagnosis import run_native_job_diagnosis
 
     monkeypatch.delenv("MAXC_MANAGED_SHELL_STATE", raising=False)
     monkeypatch.setattr("maxc_cli.workflows.job_diagnosis._POLL_BUDGET_SECONDS", 0)
     target = {"project": "bird", "instanceId": "j1", "region": "cn-shanghai"}
+    read = {"jobInsightId": "native-1", "projectName": "bird", "instanceId": "j1"}
+    if source_status is not None:
+        read.update(status=source_status, sceneResults=[])
     api = SimpleNamespace(region="cn-shanghai", trigger_sql_diagnosis=Mock(return_value=(
         {"jobInsightId": "native-1"}, {"requestId": "submit-1"},
-    )), maxcompute=Mock(return_value=(
-        {"jobInsightId": "native-1", "projectName": "bird", "instanceId": "j1",
-         "status": source_status, "sceneResults": []}, {"requestId": "read-1"},
-    )))
+    )), maxcompute=Mock(return_value=(read, {"requestId": "read-1"})))
     result = run_native_job_diagnosis(api, target)
     assert result.status == expected and result.data["sourceStatus"] == source_status
     assert "rules" not in result.data

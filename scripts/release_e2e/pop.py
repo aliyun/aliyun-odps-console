@@ -34,6 +34,7 @@ def pop_proxy(root, certificate):
     settings = {"namespaceSchema": True}
     feature = {}
     analyses = {}
+    diagnoses_waiting = set()
 
     class PopHandler(WireHandler):
         def dispatch(self):
@@ -105,11 +106,17 @@ def pop_proxy(root, certificate):
             elif action == "TriggerSQLJobDiagnosis" and all(
                 query.get(key) == [value] for key, value in DIAGNOSIS.items() if key != "jobInsightId"
             ):
+                diagnoses_waiting.add(DIAGNOSIS["jobInsightId"])
                 data = dict(DIAGNOSIS)
             elif action == "GetSQLJobDiagnosis" and all(
                 query.get(key) == [value] for key, value in DIAGNOSIS.items()
             ):
-                data = {**DIAGNOSIS, "status": "Success", "sceneResults": []}
+                diagnosis_id = query["jobInsightId"][0]
+                if diagnosis_id in diagnoses_waiting:
+                    diagnoses_waiting.remove(diagnosis_id)
+                    data = dict(DIAGNOSIS)
+                else:
+                    data = {**DIAGNOSIS, "status": "Success", "sceneResults": []}
             elif action == "ListEndpointByRegion" and query.get("region") == ["cn-shanghai"]:
                 data = {"region": "cn-shanghai"}
             elif action == "ListNetworkLinks":
@@ -318,6 +325,7 @@ def control_plane_commands(cli, proxy, traffic, fe_traffic):
                and not traffic[start:], "Native diagnosis sent a request without business-write permission")
     started = check_exchange(cli, "job.diagnose", ["--stdin", "--allow-write"],
                              ["POST TriggerSQLJobDiagnosis /api/v1/jobinsight/sql",
+                              "GET GetSQLJobDiagnosis /api/v1/jobinsight/sql",
                               "GET GetSQLJobDiagnosis /api/v1/jobinsight/sql"],
                              traffic, request=diagnosis_request)
     cli.expect("job.diagnose", (started.get("diagnosis") or {}).get("diagnosisId") == "fixture-diagnosis",
