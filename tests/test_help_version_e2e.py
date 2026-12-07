@@ -229,8 +229,11 @@ def test_public_help_does_not_advertise_retired_command_paths() -> None:
         (["query", "--stdin"], "query run"),
         (["query", "--file=fixture.sql"], "query run"),
         (["meta", "describe"], "catalog table describe"),
+        (["meta", "freshness"], "catalog table freshness"),
         (["meta", "latest-partition"], "catalog partition latest"),
+        (["meta", "list-tables"], "catalog table list"),
         (["meta", "partitions"], "catalog partition list"),
+        (["meta", "search"], "catalog table search"),
     ],
 )
 def test_legacy_high_usage_entry_points_reach_current_leaf_help(legacy: list[str], current: str) -> None:

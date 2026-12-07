@@ -334,8 +334,11 @@ def legacy_commands(cli):
         ("query.cost", "query", [sql, "--mode", "cost"], "query cost", "analysis", None),
         ("query.explain", "query", ["--mode=explain", "--stdin"], "query explain", "analysis", sql),
         ("catalog.table.describe", "meta describe", ["demo"], "meta describe", "table", None),
+        ("catalog.table.freshness", "meta freshness", ["events"], "meta freshness", "freshness", None),
         ("catalog.partition.latest", "meta latest-partition", ["events"], "meta latest-partition", "partition", None),
         ("catalog.partition.list", "meta partitions", ["events"], "meta partitions", "partitions", None),
+        ("catalog.table.list", "meta list-tables", ["--limit", "1"], "meta list-tables", "tables", None),
+        ("catalog.table.search", "meta search", ["demo", "--limit", "1"], "meta search", "search", None),
     ):
         result = cli.process(current, [*legacy.split(), "--json", *arguments], input_text=stdin)
         try:

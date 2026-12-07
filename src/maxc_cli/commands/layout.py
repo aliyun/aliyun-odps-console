@@ -302,7 +302,9 @@ SECTION_COMMANDS = {
 
 QUERY_MODES = ("run", "cost", "explain", "validate")
 
-_LEGACY_METADATA_COMMANDS = frozenset({"describe", "latest-partition", "partitions"})
+_LEGACY_METADATA_COMMANDS = frozenset({
+    "describe", "freshness", "latest-partition", "list-tables", "partitions", "search",
+})
 
 
 def expand_legacy_invocation(argv: list[str]) -> tuple[list[str], str | None]:
