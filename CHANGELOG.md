@@ -9,6 +9,7 @@
 - Recover settlement records omitted by BSS's exact lookup by checking pages for the same account, product, and billing cycle.
 - Validate the recommendation date before fetching materialized view recommendation details and accept both compact and ISO calendar dates.
 - Preserve the Envelope command names and support existing scripts using `query <SQL>` (including `--mode cost` and `--mode explain`) and `meta describe`, `meta latest-partition`, `meta partitions`, `meta freshness`, `meta search`, and `meta list-tables`.
+- Keep the `query cost` and `query explain` Envelope command names when legacy scripts put `--project` before the analysis subcommand.
 - Preserve `job submit`, `job task-detail`, `job task-summary`, `auth can-i`, `meta list-schemas`, and `meta search-columns`, including their Envelope command names. Mutating SQL submitted through `job submit` requires `--force --allow-write`.
 - Return a successful `no_data` result when the Quota demand service returns an empty analysis ID. Explain which CU history is needed and retain the source request ID.
 - Use the same MaxC connection region for identity, data-plane calls, and signed OpenAPI operations. The Alibaba Cloud CLI profile supplies a region only when MaxC has none.

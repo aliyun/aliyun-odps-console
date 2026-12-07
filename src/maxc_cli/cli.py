@@ -8,7 +8,7 @@ import os
 import shlex
 import sys
 from collections.abc import Sequence
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, suppress
 from io import StringIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
@@ -561,8 +561,12 @@ def _run(
     if "--json" in argv_list:
         args.json = True
     resolve_command_view(args)
-    if legacy_command == "query" and args.mode != "run":
-        legacy_command = args.public_command = f"query.{args.mode}"
+    if legacy_command == "query":
+        mode = args.mode
+        with suppress(ValidationError):
+            mode, _ = _query_route(args)
+        if mode != "run":
+            legacy_command = args.public_command = f"query.{mode}"
     public_command.set(legacy_command or getattr(args, "public_command", None))
     from .backends.request_context import set_agent_user_agent
     command_name = _command_name(args)

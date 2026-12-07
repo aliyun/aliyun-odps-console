@@ -334,6 +334,8 @@ def legacy_commands(cli, job_id):
         ("query.run", "query", ["--", sql], "query", "rows", None),
         ("query.cost", "query", [sql, "--mode", "cost"], "query cost", "analysis", None),
         ("query.explain", "query", ["--mode=explain", "--stdin"], "query explain", "analysis", sql),
+        ("query.cost", "query", ["--project", PROJECT, "cost", sql], "query cost", "analysis", None),
+        ("query.explain", "query", ["--project", PROJECT, "explain", sql], "query explain", "analysis", None),
         ("catalog.table.describe", "meta describe", ["demo"], "meta describe", "table", None),
         ("catalog.table.freshness", "meta freshness", ["events"], "meta freshness", "freshness", None),
         ("catalog.partition.latest", "meta latest-partition", ["events"], "meta latest-partition", "partition", None),
