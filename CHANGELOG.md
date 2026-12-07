@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
+- Return an empty recommendation utility with its source receipt when MaxCompute has no estimate for the requested project.
 - Recover settlement records omitted by BSS's exact lookup by checking pages for the same account, product, and billing cycle.
 - Validate the recommendation date before fetching materialized view recommendation details and accept both compact and ISO calendar dates.
 - Preserve the Envelope command names and support existing scripts using `query <SQL>` (including `--mode cost` and `--mode explain`) and `meta describe`, `meta latest-partition`, `meta partitions`, `meta freshness`, `meta search`, and `meta list-tables`.

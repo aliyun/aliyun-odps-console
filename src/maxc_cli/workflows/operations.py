@@ -1627,10 +1627,12 @@ class OperationWorkflows:
         if operation == "mv_recommendation_utility_get":
             fields(request, ("project",))
             project = short_name(request.get("project"))
-            data, origin = api.maxcompute("GetMvRecommendationsUtilityByProject",
-                f"/api/v2/projects/{project}/mvRecommendationsUtility")
-            if data.get("projectName") != project:
-                raise BackendConnectionError("The recommendation utility did not identify the requested project.")
+            receipt = read_details(api, "mv_details_get", {"section": "recommendation-utility", "project": project})
+            data, origin = receipt["value"], receipt["provenance"]
+            if data is not None and (not isinstance(data, dict) or data.get("projectName") != project):
+                raise BackendConnectionError(
+                    "The recommendation utility did not identify the requested project.", context=origin,
+                )
             return {"project": project, "estimatedUtility": data, "provenance": origin}
 
         recommendation = operation == "mv_recommendations_list"

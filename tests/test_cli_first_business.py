@@ -2275,6 +2275,39 @@ def test_mv_recommendation_utility_preserves_missing_metrics_and_scope():
     )
 
 
+@pytest.mark.parametrize("reply", [{}, {"data": None}, {"data": {"projectName": "bird", "savedCu": 0}}])
+def test_default_mv_recommendation_utility_returns_data_or_missing_metrics(reply):
+    from maxc_cli.workflows.operation_sources import OperationSources
+    from maxc_cli.workflows.operations import OperationWorkflows
+
+    api = OperationSources(Mock(settings={"region_name": "cn-shanghai"}))
+    api.read = Mock(return_value={**reply, "requestId": "mv-utility-id"})
+    result = OperationWorkflows()._ops_materialized_views(
+        api, "mv_recommendation_utility_get", {"project": "bird"},
+    )
+
+    assert result["project"] == "bird"
+    assert result["estimatedUtility"] == reply.get("data")
+    assert result["provenance"]["requestId"] == "mv-utility-id"
+    assert api.read.call_args.args == (
+        "GetMvRecommendationsUtilityByProject", "/api/v2/projects/bird/mvRecommendationsUtility",
+    )
+
+
+@pytest.mark.parametrize("data", [[], {"projectName": "other"}])
+def test_default_mv_recommendation_utility_rejects_invalid_metrics_scope(data):
+    from maxc_cli.exceptions import BackendConnectionError
+    from maxc_cli.workflows.operation_sources import OperationSources
+    from maxc_cli.workflows.operations import OperationWorkflows
+
+    api = OperationSources(Mock(settings={"region_name": "cn-shanghai"}))
+    api.read = Mock(return_value={"data": data, "requestId": "mv-utility-id"})
+    with pytest.raises(BackendConnectionError):
+        OperationWorkflows()._ops_materialized_views(
+            api, "mv_recommendation_utility_get", {"project": "bird"},
+        )
+
+
 def test_mv_status_identifies_creation_status():
     from maxc_cli.workflows.operation_details import read_details
 

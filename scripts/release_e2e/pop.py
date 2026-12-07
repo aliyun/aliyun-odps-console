@@ -147,6 +147,9 @@ def pop_proxy(root, certificate):
                 data = {"projectName": "test_dr_status", "azStatusDetail": {"cn-shanghai-f": {"storageAzStatus": "inuse"}}}
             elif (action, request.path) in MV_DETAIL_ROUTES.values() and query == {"createDate": ["20260107"]}:
                 data = MV_RECOMMENDATION
+            elif action == "GetMvRecommendationsUtilityByProject" and request.path == "/api/v2/projects/no_mv_utility/mvRecommendationsUtility":
+                self.respond({"requestId": REQUEST_ID})
+                return
             elif action == "QuerySettleBill" and (settlement := settlement_page(query)) is not None:
                 self.respond(settlement)
                 return
@@ -264,6 +267,13 @@ def control_plane_commands(cli, proxy, traffic, fe_traffic):
                and (data.get("coverage") or {}).get("statusOnly") is True
                and (data.get("provenance") or {}).get("action") == "GetDisasterRecovery",
                "Missing verified zone status from exact same-city recovery details")
+    name = "optimize.materialized-view.recommendation-utility"
+    data = check_exchange(cli, name, ["--stdin"], [
+        "GET GetMvRecommendationsUtilityByProject /api/v2/projects/no_mv_utility/mvRecommendationsUtility",
+    ], traffic, request={"project": "no_mv_utility"})
+    cli.expect(name, data.get("project") == "no_mv_utility" and "estimatedUtility" in data
+               and data["estimatedUtility"] is None and (data.get("provenance") or {}).get("requestId") == REQUEST_ID,
+               "Missing recommendation metrics must preserve the project and source receipt")
     name = "optimize.materialized-view.recommendations"
     target = {"project": MV_RECOMMENDATION["projectLocated"], "id": MV_RECOMMENDATION["id"]}
     for view, (action, path) in MV_DETAIL_ROUTES.items():
