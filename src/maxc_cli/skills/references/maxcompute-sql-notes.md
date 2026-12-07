@@ -11,13 +11,13 @@ For SQL dialect rules (NULL handling, date functions, types, JOIN semantics, win
 `maxc-cli` supports inline `SET` statements before SQL. The SET values are passed to MaxCompute as execution hints:
 
 ```bash
-{{cli}} query "SET odps.sql.type.system.odps2=true; SELECT CAST(id AS INT) FROM schema.table LIMIT 10" --json
+{{cli}} query run "SET odps.sql.type.system.odps2=true; SELECT CAST(id AS INT) FROM schema.table LIMIT 10" --json
 ```
 
 Multiple SET statements can be chained:
 
 ```bash
-{{cli}} query "SET odps.sql.type.system.odps2=true; SET odps.sql.hive.compatible=true; SELECT ..." --json
+{{cli}} query run "SET odps.sql.type.system.odps2=true; SET odps.sql.hive.compatible=true; SELECT ..." --json
 ```
 
 For the meaning of each SET option (which switches enable which types / dialect features), see [maxcompute-select-guide.md](maxcompute-select-guide.md) §12.

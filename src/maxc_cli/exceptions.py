@@ -20,7 +20,7 @@ class ErrorPayload:
     exit_code: 'int' = 1
 
     def to_dict(self) -> 'dict[str, Any]':
-        from .utils import distribution_cli_text
+        from .runtime.invocation import distribution_cli_text
 
         payload: dict[str, Any] = {
             "code": self.code,
@@ -36,7 +36,7 @@ class ErrorPayload:
         if self.instance_id:
             payload["instance_id"] = self.instance_id
         if self.logview:
-            from .utils import sanitize_logview_url
+            from .contracts.logview import sanitize_logview_url
 
             payload["logview"] = sanitize_logview_url(self.logview, include_access_token=True)
         if self.context:
@@ -86,8 +86,8 @@ class MaxCError(Exception):
     def _default_recovery_steps(self) -> 'list[str]':
         """Return command-oriented recovery steps for stable error codes."""
         # Lazy import avoids exceptions.py <-> utils.py import initialization.
-        from .odps_runtime import current_agent_user_agent
-        from .utils import current_cli_entry_point
+        from .backends.request_context import current_agent_user_agent
+        from .runtime.invocation import current_cli_entry_point
 
         cli = current_cli_entry_point()
         user_agent = current_agent_user_agent()
@@ -118,7 +118,7 @@ class MaxCError(Exception):
         steps: dict[str, list[str]] = {
             "PERMISSION_DENIED": [
                 "Check the exact object and operation: "
-                + command("auth", "can-i", "--table", "<table>", "--operation", "SELECT", "--json"),
+                + command("permission", "can-i", "--table", "<table>", "--operation", "SELECT", "--json"),
                 "Verify the active identity and project: "
                 + command("auth", "whoami", "--json"),
                 "Request the required permission from the MaxCompute project administrator.",
@@ -147,16 +147,16 @@ class MaxCError(Exception):
                 "Inspect local context: " + command("agent", "context", "--json", cloud=False),
             ],
             "NOT_FOUND": [
-                "Search for the object: " + command("meta", "search", "<keyword>", "--json"),
+                "Search for the object: " + command("catalog", "table", "search", "<keyword>", "--json"),
                 "Verify the active project and schema: "
                 + command("session", "show", "--json", cloud=False),
-                "List available tables: " + command("meta", "list-tables", "--json"),
+                "List available tables: " + command("catalog", "table", "list", "--json"),
             ],
             "SQL_ERROR": [
                 "Validate the plan without running the query: "
                 + command("query", "explain", "<sql>", "--json"),
                 "Inspect referenced table schemas: "
-                + command("meta", "describe", "<table>", "--json"),
+                + command("catalog", "table", "describe", "<table>", "--json"),
             ],
             "READ_ONLY_VIOLATION": [
                 "Server-side read-only mode cannot be bypassed with the client --force flag.",

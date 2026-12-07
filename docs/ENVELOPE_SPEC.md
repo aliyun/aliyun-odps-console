@@ -85,10 +85,10 @@
   "error": {
     "code": "PERMISSION_DENIED",
     "message": "Access denied to table xxx",
-    "suggestion": "Check your permissions with maxc auth can-i",
+    "suggestion": "Check your permissions with maxc permission can-i",
     "recoverable": false,
     "recovery_steps": [
-      "Check the table and operation with: maxc auth can-i --table <table> --operation SELECT --json",
+      "Check the table and operation with: maxc permission can-i --table <table> --operation SELECT --json",
       "Verify your project access with: maxc auth whoami --json",
       "Contact your project administrator for access."
     ]
@@ -127,14 +127,14 @@
   "error": {
     "code": "TABLE_NOT_FOUND",
     "message": "Table 'my_table' not found in schema 'my_schema'",
-    "suggestion": "Use maxc meta search to find the correct table name",
+    "suggestion": "Use maxc catalog table search to find the correct table name",
     "context": {"schema": "my_schema", "table": "my_table"},
     "did_you_mean": ["my_table_v2", "my_table_bak"],
     "available": ["table1", "table2"],
     "recoverable": false,
     "recovery_steps": [
-      "Search for the table with: maxc meta search my_table --json",
-      "List tables in the schema: maxc meta list-tables --schema my_schema --json"
+      "Search for the table with: maxc catalog table search my_table --json",
+      "List tables in the schema: maxc catalog table list --schema my_schema --json"
     ]
   }
 }
@@ -268,7 +268,7 @@
 对 Agent，统一使用 `--json`：
 
 ```bash
-maxc meta describe my_table --json
+maxc catalog table describe my_table --json
 ```
 
 普通 `--json` 响应输出一个 Envelope v2.0，适合机器/Agent 消费。

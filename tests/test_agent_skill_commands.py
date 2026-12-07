@@ -1,4 +1,4 @@
-"""Tests for the new six-verb `agent skill` MaxCApp methods.
+"""Tests for the new six-verb `agent skill info` MaxCApp methods.
 
 These coexist with the legacy `agent_install_skill` (PR #1 keeps both).
 Once PR #2 lands, the legacy method is deleted but these tests still hold.
@@ -11,8 +11,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from maxc_cli import agent_platforms as ap
 from maxc_cli.app import MaxCApp
+from maxc_cli.exceptions import ValidationError
+from maxc_cli.workflows import skill_platforms as ap
 
 
 @pytest.fixture
@@ -178,7 +179,7 @@ def test_skill_update_missing_invocation_marker_uses_current_default(app, monkey
     installed = app.skill_install(platform="cursor", invocation="aliyun-maxc")
     target = Path(installed.data["install_path"])
     (target / ".maxc-skill-invocation").unlink()
-    monkeypatch.setattr("maxc_cli.app.current_cli_entry_point", lambda: "maxc")
+    monkeypatch.setattr("maxc_cli.workflows.skills.current_cli_entry_point", lambda: "maxc")
 
     env = app.skill_update(platform="cursor", all_platforms=False)
 
@@ -222,11 +223,26 @@ def test_skill_diff_unified_includes_diff_text(app):
     assert modified and "LOCAL EDIT" in modified[0]["diff"]
 
 
+def test_skill_uninstall_requires_force_and_a_real_installation_marker(app, tmp_path):
+    target = tmp_path / "unmanaged"
+    target.mkdir()
+    unrelated = target / "important.txt"
+    unrelated.write_text("keep", encoding="utf-8")
+    with pytest.raises(ValidationError, match="--force"):
+        app.skill_uninstall(platform="others", dir_override=target)
+    with pytest.raises(ValidationError, match="installation marker"):
+        app.skill_uninstall(platform="others", dir_override=target, force=True)
+    (target / ".maxc-skill-version").symlink_to(unrelated)
+    with pytest.raises(ValidationError, match="installation marker"):
+        app.skill_uninstall(platform="others", dir_override=target, force=True)
+    assert unrelated.read_text(encoding="utf-8") == "keep"
+
+
 def test_skill_uninstall_removes_install_dir(app):
     app.skill_install(platform="cursor", invocation="maxc")
     install = Path(ap.resolve("cursor").install_root)
     assert install.is_dir()
-    app.skill_uninstall(platform="cursor")
+    app.skill_uninstall(platform="cursor", force=True)
     assert not install.exists()
 
 
@@ -241,7 +257,7 @@ def test_skill_path_with_source_returns_wheel_skills_dir(app):
     assert "maxc_cli" in env.data["path"]
 
 
-# ── CLI integration: `maxc agent skill {install,update,uninstall,list,diff,path}` ──
+# ── CLI integration: `maxc agent skill info {install,update,uninstall,list,diff,path}` ──
 #
 # The MaxCApp methods above are covered; this block proves the argparse wiring +
 # _LOCAL_ONLY_COMMANDS membership + handler dispatch are correct. Reuses the
@@ -371,7 +387,7 @@ def test_cli_agent_skill_uninstall_removes(app, tmp_path):
     _cli(cfg, ["agent", "skill", "install", "cursor", "--json"])
     install = Path(ap.resolve("cursor").install_root)
     assert install.is_dir()
-    code, _, _ = _cli(cfg, ["agent", "skill", "uninstall", "cursor", "--json"])
+    code, _, _ = _cli(cfg, ["agent", "skill", "uninstall", "cursor", "--force", "--json"])
     assert code == 0
     assert not install.exists()
 
@@ -399,10 +415,10 @@ def test_cli_agent_skill_path_source(app, tmp_path):
 
 
 def test_cli_bare_agent_skill_still_works(app, tmp_path):
-    # PR #1 is additive — `maxc agent skill --json` (no verb) must still emit
+    # PR #1 is additive — `maxc agent skill info --json` (no verb) must still emit
     # the legacy single-skill envelope so existing scripts keep working until
     # PR #2 removes the leaf form.
     cfg = _make_config(tmp_path)
-    code, payload, _ = _cli(cfg, ["agent", "skill", "--json"])
+    code, payload, _ = _cli(cfg, ["agent", "skill", "info", "--json"])
     assert code == 0, payload
     assert "skill_path" in payload.get("data", {})

@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 
-import maxc_cli.state_permissions as state_permissions
-import maxc_cli.store as store_module
+import maxc_cli.state.jobs as store_module
+import maxc_cli.state.permissions as state_permissions
 from maxc_cli.exceptions import ValidationError
-from maxc_cli.store import JobStore
+from maxc_cli.state.jobs import JobStore
 
 pytestmark = pytest.mark.unit
 
@@ -112,7 +112,7 @@ def test_concurrent_processes_do_not_lose_read_modify_write_updates(tmp_path: Pa
 import sys
 import time
 from pathlib import Path
-from maxc_cli.store import JobStore
+from maxc_cli.state.jobs import JobStore
 
 state_dir = Path(sys.argv[1])
 start_file = Path(sys.argv[2])

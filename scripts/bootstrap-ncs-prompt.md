@@ -248,8 +248,8 @@ maxc agent skill install <平台名> --invocation maxc --json
 maxc auth whoami --json        # 查看当前身份
 maxc agent manifest --json     # 查看实时命令契约
 maxc agent doctor --online --json # 验证远端就绪状态
-maxc meta list-tables --json   # 列出可用表
+maxc catalog table list --json   # 列出可用表
 maxc query "SELECT ..." --json # 执行查询
-maxc cache build --json        # 构建元数据缓存
+maxc catalog cache build --json        # 构建元数据缓存
 ncs upgrade                    # 升级 ncs
 ```

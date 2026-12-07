@@ -9,15 +9,15 @@ from pathlib import Path
 
 import pytest
 
-import maxc_cli.audit as audit_module
-import maxc_cli.cache as cache_module
-import maxc_cli.state_permissions as state_permissions
+import maxc_cli.state.audit as audit_module
+import maxc_cli.state.cache as cache_module
+import maxc_cli.state.permissions as state_permissions
 from maxc_cli.app import MaxCApp
-from maxc_cli.audit import AuditLogger
-from maxc_cli.cache import LocalCache
 from maxc_cli.config import load_config
 from maxc_cli.exceptions import ValidationError
-from maxc_cli.store import JobStore
+from maxc_cli.state.audit import AuditLogger
+from maxc_cli.state.cache import LocalCache
+from maxc_cli.state.jobs import JobStore
 
 pytestmark = [
     pytest.mark.unit,

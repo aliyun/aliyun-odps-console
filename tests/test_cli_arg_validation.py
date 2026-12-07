@@ -3,7 +3,7 @@
 Until PR-2, a flag like `--limit -5` silently accepted the negative
 value and the backend either misbehaved or returned garbage with
 exit code 0. Failure envelopes built directly inside a CLI handler
-(e.g., JSON parse errors in `meta semantic set`) were emitted but
+(e.g., JSON parse errors in `semantic annotation set`) were emitted but
 the process still exited 0, so wrappers couldn't tell success from
 failure without parsing the envelope.
 
@@ -60,14 +60,14 @@ def _run(tmp_path: Path, argv: list[str]) -> tuple[int, str, str]:
 @pytest.mark.parametrize(
     "argv",
     [
-        ["meta", "list-tables", "--limit", "-5"],
-        ["meta", "list-tables", "--limit", "0"],
+        ["catalog", "table", "list", "--limit", "-5"],
+        ["catalog", "table", "list", "--limit", "0"],
         ["job", "list", "--limit", "-1"],
         ["data", "sample", "t", "--rows", "0"],
         ["data", "sample", "t", "--rows", "-3"],
-        ["query", "select 1", "--max-rows", "0"],
-        ["query", "select 1", "--max-rows", "-1"],
-        ["query", "select 1", "--page-size", "0"],
+        ["query", "run", "select 1", "--max-rows", "0"],
+        ["query", "run", "select 1", "--max-rows", "-1"],
+        ["query", "run", "select 1", "--page-size", "0"],
         ["job", "wait", "j", "--timeout", "0"],
     ],
 )
@@ -88,7 +88,7 @@ def test_negative_or_zero_on_positive_flag_exits_with_argparse_error(
 @pytest.mark.parametrize(
     "argv",
     [
-        ["query", "select 1", "--max-retries", "-1"],
+        ["query", "run", "select 1", "--max-retries", "-1"],
     ],
 )
 def test_negative_on_nonneg_flag_exits_with_argparse_error(
@@ -102,7 +102,7 @@ def test_negative_on_nonneg_flag_exits_with_argparse_error(
 
 
 def test_argparse_error_respects_json_mode(tmp_path: Path) -> None:
-    code, stdout, stderr = _run(tmp_path, ["meta", "describe", "--json"])
+    code, stdout, stderr = _run(tmp_path, ["catalog", "table", "describe", "--json"])
 
     assert code == 2
     assert stderr == ""
@@ -113,7 +113,7 @@ def test_argparse_error_respects_json_mode(tmp_path: Path) -> None:
 
 
 def test_unknown_flag_respects_json_mode(tmp_path: Path) -> None:
-    code, stdout, stderr = _run(tmp_path, ["query", "SELECT 1", "--not-real", "--json"])
+    code, stdout, stderr = _run(tmp_path, ["query", "run", "SELECT 1", "--not-real", "--json"])
 
     assert code == 2
     assert stderr == ""
@@ -128,7 +128,7 @@ def test_zero_on_nonneg_flag_is_accepted(tmp_path: Path) -> None:
     # We don't care if the query itself succeeds — only that argparse let it through.
     # A backend-related failure (e.g., no real ODPS) returns a different exit code (1)
     # but NOT 2, since 2 means argparse rejected the flag.
-    code, _, _ = _run(tmp_path, ["query", "select 1", "--max-retries", "0", "--json"])
+    code, _, _ = _run(tmp_path, ["query", "run", "select 1", "--max-retries", "0", "--json"])
     assert code != 2
 
 
@@ -136,14 +136,14 @@ def test_zero_on_nonneg_flag_is_accepted(tmp_path: Path) -> None:
 
 
 def test_direct_failure_envelope_exits_non_zero(tmp_path: Path) -> None:
-    """`meta semantic set --column-semantics` with bad JSON builds a failure
+    """`semantic annotation set --column-semantics` with bad JSON builds a failure
     envelope inline. The exit code must be non-zero so wrappers (CI, shell
     pipelines) can detect the failure without parsing the envelope.
     """
     code, stdout, _ = _run(
         tmp_path,
         [
-            "meta", "semantic", "set", "some_table",
+            "semantic", "annotation", "set", "some_table", "--allow-write",
             "--column-semantics", "{not valid json",
             "--json",
         ],

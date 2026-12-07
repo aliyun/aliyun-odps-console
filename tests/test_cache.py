@@ -10,11 +10,11 @@ import pytest
 
 pytestmark = pytest.mark.unit
 
-import maxc_cli.cache as cache_module
+import maxc_cli.state.cache as cache_module
 from maxc_cli.app import MaxCApp
-from maxc_cli.cache import LocalCache, _safe_json_loads
 from maxc_cli.cli import run
 from maxc_cli.exceptions import ValidationError
+from maxc_cli.state.cache import LocalCache, _safe_json_loads
 
 
 def _write_read_config(tmp_path: Path) -> Path:
@@ -102,14 +102,12 @@ class TestReadOnlyCacheCommands:
     @pytest.mark.parametrize(
         "argv",
         [
-            ["cache", "status", "--project", "demo_project"],
-            ["cache", "build-status", "--project", "demo_project"],
-            ["cache", "clear", "--project", "demo_project"],
-            ["cache", "clear", "--project", "demo_project", "--dry-run"],
+            ["catalog", "cache", "status", "--project", "demo_project"],
+            ["catalog", "cache", "status", "--build-id", "--project", "demo_project"],
+            ["catalog", "cache", "clear", "--project", "demo_project"],
+            ["catalog", "cache", "clear", "--project", "demo_project", "--dry-run"],
             [
-                "meta",
-                "semantic",
-                "get",
+                "semantic", "annotation", "get",
                 "orders",
                 "--project",
                 "demo_project",
@@ -117,9 +115,7 @@ class TestReadOnlyCacheCommands:
                 "sales",
             ],
             [
-                "meta",
-                "semantic",
-                "list-missing",
+                "semantic", "annotation", "list-missing",
                 "--project",
                 "demo_project",
                 "--schema",
@@ -151,6 +147,29 @@ class TestReadOnlyCacheCommands:
         assert _filesystem_snapshot(tmp_path) == before
         assert not (tmp_path / "cache").exists()
         assert not (tmp_path / "state").exists()
+
+    def test_status_reads_the_latest_or_requested_build(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setattr(cache_module, "now_utc_iso", lambda: "2026-12-04T00:00:00+00:00")
+        config_path = _write_read_config(tmp_path)
+        cache = LocalCache(tmp_path / "cache")
+        cache.start_build("demo_project", "build-1", 2)
+        cache.start_build("demo_project", "build-2", 9)
+
+        for requested, expected in (([], "build-2"), (["build-1"], "build-1")):
+            output = StringIO()
+            exit_code = run(
+                ["--config", str(config_path), "catalog", "cache", "status",
+                 "--project", "demo_project", "--build-id", *requested, "--json"],
+                cwd=tmp_path,
+                stdout=output,
+                stderr=StringIO(),
+            )
+            payload = json.loads(output.getvalue())
+
+            assert exit_code == 0
+            assert payload["command"] == "catalog cache status"
+            assert payload["data"]["build_id"] == expected
+            assert payload["agent_hints"]["actions"][0]["command"].endswith(f"--build-id {expected} --json")
 
     def test_read_commands_use_existing_database_without_mutating_it(
         self,
@@ -301,12 +320,10 @@ class TestReadOnlyCacheCommands:
     @pytest.mark.parametrize(
         "argv",
         [
-            ["cache", "status", "--project", "demo_project"],
-            ["cache", "build-status", "--project", "demo_project"],
+            ["catalog", "cache", "status", "--project", "demo_project"],
+            ["catalog", "cache", "status", "--build-id", "--project", "demo_project"],
             [
-                "meta",
-                "semantic",
-                "get",
+                "semantic", "annotation", "get",
                 "orders",
                 "--project",
                 "demo_project",
@@ -314,9 +331,7 @@ class TestReadOnlyCacheCommands:
                 "sales",
             ],
             [
-                "meta",
-                "semantic",
-                "list-missing",
+                "semantic", "annotation", "list-missing",
                 "--project",
                 "demo_project",
                 "--schema",

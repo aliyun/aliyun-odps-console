@@ -65,8 +65,9 @@ def test_rendered_shell_examples_match_the_live_parser(installed_skill):
     for doc in installed_skill.rglob("*.md"):
         for argv in _example_commands(doc.read_text(encoding="utf-8")):
             try:
-                parser.parse_args(_hoist_global_flags(argv))
+                args = parser.parse_args(_hoist_global_flags(argv))
             except SystemExit as exc:
                 assert exc.code == 0 and {"--help", "--version"}.intersection(argv), (doc.name, argv)
-            seen.add(tuple(argv[:2]))
-    assert {("agent", "manifest"), ("meta", "describe"), ("job", "result"), ("data", "upload")} <= seen
+                continue
+            seen.add(tuple(args.public_command.split(".")))
+    assert {("agent", "manifest"), ("catalog", "table", "describe"), ("job", "result"), ("data", "upload")} <= seen

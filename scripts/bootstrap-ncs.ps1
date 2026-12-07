@@ -488,7 +488,7 @@ Write-Info "    maxc agent doctor --online --json  "; Write-Host "- 验证身份
 Write-Info "    maxc auth whoami --json           "; Write-Host "- 查看当前身份"
 Write-Info "    maxc meta list-tables --json      "; Write-Host "- 列出可用表"
 Write-Info '    maxc query "SELECT ..." --json    '; Write-Host "- 执行查询"
-Write-Info "    maxc cache build --json           "; Write-Host "- 构建元数据缓存"
+Write-Info "    maxc meta cache build --json           "; Write-Host "- 构建元数据缓存"
 Write-Info "    ncs upgrade                       "; Write-Host "- 升级 ncs"
 Write-Host ""
 Write-Host "  更多信息请参阅:"

@@ -108,8 +108,8 @@ def test_table_not_found_context_lands_on_error_context():
 
 
 def test_typed_errors_expose_distribution_aware_recovery_steps(monkeypatch):
+    from maxc_cli.backends.request_context import set_agent_user_agent
     from maxc_cli.exceptions import PermissionDeniedError
-    from maxc_cli.odps_runtime import set_agent_user_agent
 
     monkeypatch.setenv("MAXC_CLI_NAME", "aliyun maxc")
     user_agent = (
@@ -124,7 +124,7 @@ def test_typed_errors_expose_distribution_aware_recovery_steps(monkeypatch):
 
     assert payload["recovery_steps"]
     assert any(
-        f"aliyun maxc --user-agent {user_agent} auth can-i" in step
+        f"aliyun maxc --user-agent {user_agent} permission can-i" in step
         for step in payload["recovery_steps"]
     )
     assert all(

@@ -1,6 +1,6 @@
 """Task diagnostics preserve raw metrics and use existing remote job routing."""
 import json
-from io import StringIO
+from io import BytesIO, StringIO
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -10,8 +10,9 @@ from odps.models.instance import Instance
 from odps.models.worker import WorkerDetail2
 
 from maxc_cli.app import MaxCApp
-from maxc_cli.backend.job import JobMixin
+from maxc_cli.backends.fe.job import JobMixin
 from maxc_cli.cli import _manifest_effects, _manifest_requirements, build_parser, run
+from maxc_cli.commands.layout import public_name
 from maxc_cli.exceptions import FeatureUnavailableError, PermissionDeniedError, ValidationError
 
 pytestmark = pytest.mark.unit
@@ -91,6 +92,63 @@ def test_worker_log_bounded_and_unicode_preserved():
     assert result["content"] == "算子\nmetrics\x1b[31m"
 
 
+@pytest.mark.parametrize("body, count", [(b"\xff\xe4\xb8\xadmore", 4), (b"", 0)])
+def test_worker_summary_counts_original_bytes_without_exposing_content(body, count):
+    inst = Mock()
+    inst.resource.return_value = "http://loopback/projects/p/instances/job"
+    reader = BytesIO(body)
+    response = SimpleNamespace(headers={"x-odps-request-id": "origin-12"},
+                               raw=SimpleNamespace(read=Mock(side_effect=lambda size, **kw: reader.read(size))))
+    stream = Mock()
+    stream.__enter__ = Mock(return_value=response)
+    stream.__exit__ = Mock(return_value=False)
+    b = backend(inst)
+    b.client = SimpleNamespace(rest=SimpleNamespace(get=Mock(return_value=stream)))
+
+    result = b.inspect_job("job", section="worker-log", project="p", log_id="id", log_type="stderr",
+                           size=4, summary=True)
+
+    b.client.rest.get.assert_called_once_with(inst.resource.return_value, stream=True,
+                                               params={"log": "", "id": "id", "logtype": "stderr", "size": "4"})
+    response.raw.read.assert_called_once_with(4, decode_content=True)
+    stream.__exit__.assert_called_once()
+    inst.get_worker_log.assert_not_called()
+    assert reader.tell() == count
+    assert result == {"log_type": "stderr", "requested_size": 4,
+                      "has_content": count > 0, "returned_bytes": count, "complete": False,
+                      "byte_count_basis": "bounded_http_response_body", "source_request_id": "origin-12"}
+
+
+def test_first_worker_summary_passes_the_exact_source_id_without_retyping():
+    inst = Mock()
+    inst.get_task_detail2.return_value = {"stage": {"instances": []}}
+    exact = "opaque-worker-log_$+01=="
+    inst.get_task_workers.return_value = [SimpleNamespace(log_id=""), SimpleNamespace(log_id=exact)]
+    b = backend(inst)
+    b._worker_log_summary = Mock(return_value={"returned_bytes": 6})
+
+    result = b.inspect_job("job", project="p", section="worker-log", task_name="exact-task",
+                           log_type="stderr", size=128, summary=True, first_worker=True)
+
+    assert result["returned_bytes"] == 6
+    b._get_instance.assert_called_once_with("job", project="p", session_context=None)
+    inst.get_task_workers.assert_called_once_with("exact-task", json_obj=inst.get_task_detail2.return_value)
+    b._worker_log_summary.assert_called_once_with(inst, exact, "stderr", "stderr", 128)
+
+
+def test_first_worker_with_no_usable_id_never_reads_a_log():
+    inst = Mock()
+    inst.get_task_detail2.return_value = {}
+    inst.get_task_workers.return_value = [SimpleNamespace(log_id=None)]
+    b = backend(inst)
+    b._worker_log_summary = Mock()
+
+    with pytest.raises(FeatureUnavailableError, match="did not return a usable Worker log ID"):
+        b.inspect_job("job", section="worker-log", summary=True, first_worker=True)
+
+    b._worker_log_summary.assert_not_called()
+
+
 @pytest.mark.parametrize("kw", [{"size": 0}, {"size": -1}, {"log_type": "bad"}, {"log_id": " "}])
 def test_invalid_log_arguments_fail_before_remote_call(kw):
     b = backend(Mock())
@@ -115,13 +173,14 @@ def test_cli_envelope_and_saved_routing(tmp_path, section):
     app.backend.inspect_job.return_value = {"content": "text"} if section == "worker-log" else {"detail": {}}
     app._resolve_remote_job_id = Mock(return_value=SimpleNamespace(instance_id="instance", project="saved-project", session_context={"session_subquery_id": 2}, external_job_id="external"))
     out = StringIO()
-    argv = ["job", section, "external", "--json"] + (["log"] if section == "worker-log" else ["--task-name", "task"])
+    command = public_name(f"job.{section}").split(".")
+    argv = [*command, "external", "--json"] + (["log"] if section == "worker-log" else ["--task-name", "task"])
     with patch("maxc_cli.cli.MaxCApp", return_value=app):
         code = run(argv, cwd=tmp_path, stdout=out, stderr=StringIO())
     payload = json.loads(out.getvalue())
     assert code == 0
     assert payload["status"] == "success"
-    assert payload["command"] == f"job {section}"
+    assert payload["command"] == " ".join(command)
     assert payload["data"]["job_id"] == "external"
     assert payload["metadata"]["project"] == "saved-project"
     assert app.backend.inspect_job.call_args.kwargs["session_context"] == {"session_subquery_id": 2}
@@ -135,7 +194,7 @@ def test_local_diagnostics_fail_explicitly(tmp_path):
         make_app(tmp_path).job_inspect("id", section="task-detail")
 
 
-@pytest.mark.parametrize("argv", [["job", "worker-log", "id", "log", "--size", "0"], ["job", "worker-log", "id", "log", "--log-type", "invalid"], ["job", "workers", "id", "--task", "task"]])
+@pytest.mark.parametrize("argv", [["job", "worker", "log", "id", "log", "--size", "0"], ["job", "worker", "log", "id", "log", "--log-type", "invalid"], ["job", "worker", "list", "id", "--task", "task"]])
 def test_parser_rejects_invalid_and_abbreviated_flags(argv):
     with pytest.raises(SystemExit):
         build_parser().parse_args(argv)

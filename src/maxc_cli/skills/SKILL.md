@@ -15,11 +15,11 @@ Use one 32-character lowercase hex session ID in the User-Agent for **all** clou
 ```bash
 UA="AlibabaCloud-Agent-Skills/alibabacloud-maxcompute-cli/$(openssl rand -hex 16)"
 {{cli}} agent context --json
-{{cli}} agent manifest --command meta.describe --json
+{{cli}} agent manifest --command catalog.table.describe --json
 {{cli}} agent doctor --online --user-agent "$UA" --json
 ```
 
-Choose the manifest entry for the intended command, not necessarily `meta.describe`. Use its `requirements`, conditional `effects`, `arguments` and `output`; `query` also covers cost and explain. On older installations use the command's `--help` or the unfiltered `agent manifest --json`.
+Choose the manifest entry for the intended command, not necessarily `catalog.table.describe`. Use its `requirements`, conditional `effects`, `arguments` and `output`; `query` also covers cost and explain. On older installations use the command's `--help` or the unfiltered `agent manifest --json`.
 
 Context is local (`network_checked=false`). Proceed with data operations only when online doctor returns `data.ready=true` for the intended connection. To identify the caller use `{{cli}} auth whoami --user-agent "$UA" --json`. Keep a working identity; for first login or a failed readiness check use [connection setup](references/bootstrap-flow.md), [authentication and managed providers](references/bootstrap-auth.md), or [installation/PATH](references/setup-install.md) as needed. Never ask for secrets in chat.
 
@@ -27,13 +27,15 @@ Context is local (`network_checked=false`). Proceed with data operations only wh
 
 | User wants | Start here |
 |---|---|
-| Schema, columns, projects, access, or local cache | [Catalog and scope](references/command-patterns.md). For structure alone use `meta describe --metadata-only`; no sample, partition values, or cache fallback. |
+| Schema, columns, projects, access, or local cache | [Catalog and scope](references/command-patterns.md). For structure alone use `catalog table describe --metadata-only`; no sample, partition values, or cache fallback. |
 | A SQL draft or a partition filter | [Ground the SQL](references/text2sql-principles.md) in verified names and [partition values](references/partition-guide.md). For dialect-specific questions see [SELECT syntax](references/maxcompute-select-guide.md) or [query examples](references/sql-query-patterns.md). |
 | Run, cost or explain SQL; resume or diagnose a job | [Queries and jobs](references/query-jobs.md). Estimate broad scans first. A job ID means follow that job, not submit the SQL again. For leading SET hints see [SQL settings](references/maxcompute-sql-notes.md); for compiler errors see [SQL errors](references/sql-common-errors.md). |
 | Call a registered UDF, UDAF or UDTF | [Registered functions](references/registered-functions.md). Registration metadata does not prove a call signature or runtime. |
 | Upload or download a table/partition | [Tunnel transfers](references/transfers.md). Previewing an upload and committing it are different requests. |
-| Edit or publish a remote semantic package | [Versioned packages](references/semantic-packages.md). Local `meta semantic` annotations are not a remote draft. |
+| Edit or publish a remote semantic package | [Versioned packages](references/semantic-packages.md). Local `semantic annotation` annotations are not a remote draft. |
 | Product documentation or a connection to another MCP client | [Documentation and MCP](references/knowledge-and-mcp.md). The knowledge base cannot inspect the user's tables; serving tools is a separate opt-in. |
+| Search visible projects, compile SQL, or read job, capacity, billing and storage evidence | [Scoped business commands](references/scoped-business-commands.md). Check the source and coverage on each response. |
+| Make an explicitly authorized project, role, Package, Quota, or other resource change | [Resource writes](references/resource-writes.md). Read the exact target and validate the user-reviewed change before executing. |
 
 ## Authority and completion
 

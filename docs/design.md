@@ -16,7 +16,7 @@
 │   │       ↓                                                      │ │
 │   │  Agent 理解意图 → 决定调用哪些 maxc 命令                    │ │
 │   │       ↓                                                      │ │
-│   │  $ maxc meta search "销售"                                   │ │
+│   │  $ maxc catalog table search "销售"                                   │ │
 │   │  $ maxc data sample dws_sale_1d                              │ │
 │   │  $ maxc query "SELECT SUM(gmv) FROM dws_sale_1d..."          │ │
 │   │       ↓                                                      │ │
@@ -151,7 +151,7 @@ maxc/
 │   └── maxc query --stdin            # 从 stdin 读取 SQL
 │
 ├── 任务管理
-│   ├── maxc job submit [SQL]         # 提交异步 SQL 作业
+│   ├── maxc query submit [SQL]         # 提交异步 SQL 作业
 │   ├── maxc job status [job_id]      # 查询任务状态
 │   ├── maxc job wait [job_id]        # 等待任务完成
 │   ├── maxc job result [job_id]      # 获取任务结果
@@ -160,13 +160,13 @@ maxc/
 │   └── maxc job list                 # 任务列表
 │
 ├── 元数据操作
-│   ├── maxc meta list-tables         # 表列表
-│   ├── maxc meta describe [table]    # 表结构详情
-│   ├── maxc meta search [keyword]    # 搜索表
-│   ├── maxc meta search-columns ...  # 按字段搜索
-│   ├── maxc meta partitions [table]  # 分区信息
-│   ├── maxc meta latest-partition    # 最新分区
-│   └── maxc meta freshness [table]   # 数据新鲜度
+│   ├── maxc catalog table list         # 表列表
+│   ├── maxc catalog table describe [table]    # 表结构详情
+│   ├── maxc catalog table search [keyword]    # 搜索表
+│   ├── maxc catalog column search ...         # 按字段搜索
+│   ├── maxc catalog partition list [table]    # 分区信息
+│   ├── maxc catalog partition latest          # 最新分区
+│   └── maxc catalog table freshness [table]   # 数据新鲜度
 │
 ├── 数据操作
 │   ├── maxc data sample [table]      # 数据采样
@@ -175,14 +175,14 @@ maxc/
 │   └── maxc data download [table]    # 安全下载（默认不覆盖已有文件）
 │
 ├── 缓存管理
-│   ├── maxc cache build              # 构建元数据缓存
-│   ├── maxc cache status             # 缓存状态
-│   └── maxc cache clear              # 清除缓存
+│   ├── maxc catalog cache build              # 构建元数据缓存
+│   ├── maxc catalog cache status             # 缓存状态
+│   └── maxc catalog cache clear              # 清除缓存
 │
 ├── 认证管理
 │   ├── maxc auth login --oauth       # 公共云交互式首选
 │   ├── maxc auth whoami              # 当前身份
-│   └── maxc auth can-i               # 权限检查
+│   └── maxc permission can-i               # 权限检查
 │
 └── Agent 辅助
     ├── maxc agent context            # 本地环境上下文（不访问网络）

@@ -5,19 +5,17 @@ from PyInstaller.utils.hooks import collect_data_files
 
 datas = collect_data_files('maxc_cli')
 binaries = []
-hiddenimports = []
+hiddenimports = ['tzdata']
 
 # PyODPS exposes integrations for many optional ecosystems. PyInstaller sees
 # those guarded imports when the build machine happens to have the packages
 # installed and would otherwise ship a machine-dependent 100+ MB bundle. MaxC
-# uses the core ODPS client/Tunnel paths and deliberately has no pandas/NumPy,
-# notebook, SQLAlchemy, async-web, telemetry, or test-runner runtime surface.
+# uses core ODPS client/Tunnel paths and the Tea OpenAPI client. Keep Tea's
+# aiohttp and APScheduler dependencies while excluding optional integrations.
 optional_runtime_excludes = [
     'IPython',
     'PIL',
     '_pytest',
-    'aiohttp',
-    'apscheduler',
     'grpc',
     'matplotlib',
     'notebook',

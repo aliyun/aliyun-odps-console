@@ -17,8 +17,8 @@ pytestmark = pytest.mark.unit
 
 from odps.readers import CsvRecordReader
 
-from maxc_cli.backend.job import JobMixin
-from maxc_cli.backend.odps import OdpsBackend
+from maxc_cli.backends.fe.job import JobMixin
+from maxc_cli.bootstrap import OdpsBackend
 
 
 class _FakeInstance:
@@ -238,6 +238,66 @@ def test_csv_fallback_reader_yields_rows_and_schema() -> None:
     assert result.returned_rows == 1
     assert result.total_rows == 1
     assert result.has_more is False
+
+
+@pytest.mark.parametrize("from_service", [False, True])
+def test_job_reads_native_timestamp_in_original_session_timezone(monkeypatch, from_service):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    from zoneinfo import ZoneInfo
+
+    from odps import options
+    from odps.config import option_context
+    from odps.models.tasks import SQLTask
+    from odps.utils import MillisecondsConverter
+
+    session_zone = ZoneInfo("UTC")
+    process_zone = ZoneInfo("Asia/Shanghai")
+    monkeypatch.setenv("TIMEZONE", process_zone.key)
+
+    class TimestampReader:
+        schema = SimpleNamespace(columns=[SimpleNamespace(name="ts", type="timestamp")])
+
+        def __iter__(self):
+            value = MillisecondsConverter().from_milliseconds(1796616000123)
+            yield SimpleNamespace(values=[value])
+
+    class CompletedInstance(_FakeInstance):
+        tasks = (
+            [SQLTask(properties={"settings": '{"odps.sql.timezone": "UTC"}'})]
+            if from_service else []
+        )
+
+        def get_sql_query(self):
+            return "SELECT ts FROM t"
+
+        @contextmanager
+        def open_reader(self):
+            assert options.local_timezone == session_zone
+            yield TimestampReader()
+
+    instance = CompletedInstance(reader=None)
+
+    class Backend(_StubBackend):
+        def _get_instance(self, job_id, **kwargs):
+            assert job_id == instance.id
+            return instance
+
+        def _instance_to_job_info(self, instance, **kwargs):
+            return SimpleNamespace(status="success")
+
+        def _rehydrate_sqlrt_result_instance(self, instance):
+            return instance
+
+    # When present, the server's original task setting takes precedence over
+    # a stale local record (for example, after an idempotent resubmission).
+    stored_zone = process_zone if from_service else session_zone
+    with option_context({"local_timezone": process_zone}):
+        result = Backend().fetch_job_result(
+            instance.id, max_rows=1, session_context={"sql_timezone": stored_zone.key},
+        )
+        assert options.local_timezone == process_zone
+    assert result.rows == [{"ts": "2026-12-07T04:00:00.123000+00:00"}]
 
 
 def test_csv_fallback_reader_handles_multiple_rows() -> None:
@@ -870,6 +930,48 @@ def test_show_partitions_invalid_task_results_are_not_empty_success(task_results
 def test_partition_like_select_header_stays_a_real_csv_header():
     result = _run(CsvRecordReader(schema=None, stream="ds=20261021\nvalue\n"), sql="SELECT value AS `ds=20261021` FROM t")
     assert result.rows == [{"ds=20261021": "value"}]
+
+
+_CREATE_DDL = "CREATE TABLE t (\r\n  id BIGINT,\r\n  label STRING COMMENT '中文,测试'\r\n);\r\n"
+
+
+@pytest.mark.parametrize("sql", [
+    "SHOW CREATE TABLE t",
+    "SET odps.sql.type.vector.enable=true; /* DDL */ SHOW\nCREATE TABLE p.t",
+])
+def test_show_create_preserves_original_ddl_without_opening_a_reader(sql):
+    result = _run(None, sql=sql, task_results={"AnonymousSQLTask": _CREATE_DDL})
+    assert result.raw_result == _CREATE_DDL
+    assert result.extra_metadata["result_kind"] == "text"
+    assert result.schema == result.rows == []
+    assert result.total_rows == result.returned_rows == 0
+    assert result.has_more is False
+
+
+@pytest.mark.parametrize("command", ["SHOW ROLES", "SHOW PACKAGES"])
+def test_show_security_metadata_preserves_the_source_json(command):
+    raw = '{"Entries":[{"Name":"quoted, name"}]}\n'
+    result = _run(None, sql=command, task_results={"AnonymousSQLTask": raw})
+    assert result.raw_result == raw
+    assert result.extra_metadata["result_kind"] == "text"
+    assert result.rows == result.schema == []
+
+
+@pytest.mark.parametrize("task_results", [{}, {"SQLTask": None}, {"SQLTask": "  "}])
+def test_show_create_missing_ddl_is_an_error_with_original_job(task_results):
+    from maxc_cli.exceptions import FeatureUnavailableError
+
+    with pytest.raises(FeatureUnavailableError) as caught:
+        _run(None, sql="SHOW CREATE TABLE t", task_results=task_results)
+    assert caught.value.instance_id == _FakeInstance.id
+
+
+def test_empty_select_keeps_tabular_schema_without_raw_result():
+    reader = CsvRecordReader(schema=None, stream="id,label\n")
+    result = _run(reader, sql="SELECT id, label FROM t WHERE 1 = 0")
+    assert [column["name"] for column in result.schema] == ["id", "label"]
+    assert result.rows == []
+    assert result.raw_result is None
 
 
 def test_show_partitions_keeps_unicode_separators_inside_partition_value():

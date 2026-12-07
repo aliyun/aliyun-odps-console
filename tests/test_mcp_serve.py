@@ -1,4 +1,4 @@
-"""Tests for the stdio MCP bridge in ``maxc_cli.mcp_serve``.
+"""Tests for the stdio MCP bridge in ``maxc_cli.commands.mcp_stdio``.
 
 These exercise the protocol layer with a stubbed remote client, so they cover the
 parts that a live run cannot easily assert: exact framing, what must never appear on
@@ -17,8 +17,8 @@ import pytest
 
 pytestmark = pytest.mark.unit
 
-from maxc_cli.backend.mcp import McpRequestError
-from maxc_cli.mcp_serve import (
+from maxc_cli.backends.maxagent_mcp import McpRequestError
+from maxc_cli.commands.mcp_stdio import (
     LATEST_PROTOCOL_VERSION,
     StdioServer,
     negotiate_version,
@@ -47,13 +47,13 @@ class StubClient:
         return self._call_result
 
 
-def _run(client, messages):
+def _run(client, messages, *, allow_write=False):
     """Feed framed requests through the server and return decoded replies in order."""
     stdin = io.BytesIO("".join(json.dumps(m) + "\n" for m in messages).encode())
     stdout = io.BytesIO()
     logs = []
     server = StdioServer(
-        client, read=stdin, write=stdout, log=logs.append, server_version="9.9.9"
+        client, read=stdin, write=stdout, log=logs.append, server_version="9.9.9", allow_write=allow_write,
     )
     assert server.run() == 0
     frames = [json.loads(line) for line in stdout.getvalue().decode().splitlines() if line.strip()]
@@ -175,7 +175,7 @@ def test_tool_annotations_pass_through_unchanged() -> None:
          "annotations": {"readOnlyHint": False, "destructiveHint": True}},
     ]
     frames, _ = _run(StubClient(tools=tools), _handshake([
-        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}]))
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}]), allow_write=True)
     served = {item["name"]: item["annotations"] for item in frames[1]["result"]["tools"]}
     assert served["maxcompute_sql_execute"]["destructiveHint"] is True
     assert served["maxcompute_kb_search"]["readOnlyHint"] is True
@@ -200,18 +200,38 @@ def test_pagination_cursor_is_rejected_not_ignored() -> None:
 
 
 def test_tools_call_forwards_name_and_arguments() -> None:
-    client = StubClient()
+    client = StubClient(tools=[{"name": "maxcompute_kb_ask", "annotations": {"readOnlyHint": True}}])
     _run(client, _handshake([
         {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
          "params": {"name": "maxcompute_kb_ask", "arguments": {"question": "q"}}}]))
     assert client.calls == [("maxcompute_kb_ask", {"question": "q"})]
 
 
+@pytest.mark.parametrize("name", ["write", "unannotated", "contradictory", "duplicate", "unknown"])
+def test_readonly_bridge_denies_direct_calls_even_without_a_list_request(name) -> None:
+    client = StubClient(tools=[
+        {"name": "read", "annotations": {"readOnlyHint": True}},
+        {"name": "write", "annotations": {"readOnlyHint": False}},
+        {"name": "unannotated"},
+        {"name": "contradictory", "annotations": {"readOnlyHint": True, "destructiveHint": True}},
+        {"name": "duplicate", "annotations": {"readOnlyHint": True}},
+        {"name": "duplicate", "annotations": {"readOnlyHint": False}},
+    ])
+    frames, _ = _run(client, _handshake([
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name}},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/list"},
+    ]))
+    assert frames[1]["result"]["isError"] is True
+    assert [tool["name"] for tool in frames[2]["result"]["tools"]] == ["read"]
+    assert client.calls == []
+    assert client.list_calls == 1
+
+
 def test_structured_content_is_returned_verbatim() -> None:
     payload = {"content": [{"type": "text", "text": "x"}],
                "structuredContent": {"ok": True, "data": {"results": [{"newField": 1}]}}}
     frames, _ = _run(StubClient(call_result=payload), _handshake([
-        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "t", "arguments": {}}}]))
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "t", "arguments": {}}}]), allow_write=True)
     assert frames[1]["result"] == payload
 
 
@@ -232,7 +252,7 @@ def test_remote_failure_becomes_an_is_error_result_not_a_protocol_error() -> Non
     """A tool fault belongs in the conversation; a dropped connection does not."""
     client = StubClient(error=McpRequestError("endpoint returned HTTP 503", status=503))
     frames, _ = _run(client, _handshake([
-        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "t", "arguments": {}}}]))
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "t", "arguments": {}}}]), allow_write=True)
     reply = frames[1]
     assert "error" not in reply
     assert reply["result"]["isError"] is True
@@ -246,7 +266,7 @@ def test_unexpected_exception_does_not_kill_the_server() -> None:
 
     frames, logs = _run(Exploding(), _handshake([
         {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "t", "arguments": {}}},
-        {"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}}]))
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}}]), allow_write=True)
     assert frames[1]["error"]["code"] == -32603
     assert "boom" in frames[1]["error"]["data"]
     assert frames[2]["id"] == 3, "the loop must continue after one failed call"
@@ -313,7 +333,7 @@ def test_serve_is_exempt_from_the_auth_auto_redirect() -> None:
 def test_serve_manifest_declares_write_capability() -> None:
     from maxc_cli.cli import _command_manifest, build_parser
 
-    entry = {c["command"]: c for c in _command_manifest(build_parser())["commands"]}["mcp.serve"]
+    entry = {c["command"]: c for c in _command_manifest(build_parser())["commands"]}["agent.mcp.serve"]
     assert entry["effect"] == "remote_write"
     kinds = {(e["kind"], e["target"]) for e in entry["effects"]}
     assert ("data_mutation", "maxcompute_via_mcp_tool") in kinds
@@ -329,11 +349,11 @@ def test_serve_takes_no_routing_or_scoping_arguments() -> None:
     from maxc_cli.cli import build_parser
 
     parser = build_parser()
-    args = parser.parse_args(["mcp", "serve"])
-    assert (args.command_group, args.mcp_command) == ("mcp", "serve")
+    args = parser.parse_args(["agent", "mcp", "serve"])
+    assert args.public_command == "agent.mcp.serve"
     for rejected in ("--project", "--region", "--schema"):
         with pytest.raises(SystemExit):
-            parser.parse_args(["mcp", "serve", rejected, "x"])
+            parser.parse_args(["agent", "mcp", "serve", rejected, "x"])
 
 
 def test_placeholder_flags_stay_out_of_help() -> None:
@@ -341,7 +361,7 @@ def test_placeholder_flags_stay_out_of_help() -> None:
     from maxc_cli.cli import build_parser
 
     current = build_parser()
-    for token in ("mcp", "serve"):
+    for token in ("agent", "mcp", "serve"):
         subparsers = next(
             action for action in current._actions
             if isinstance(action, argparse._SubParsersAction)

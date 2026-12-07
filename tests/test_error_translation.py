@@ -1,6 +1,7 @@
 """Tests for helpers.translate_odps_error typed-exception mapping (C3)."""
 from odps import errors as odps_errors
 
+from maxc_cli.backends.fe.errors import translate_odps_error
 from maxc_cli.exceptions import (
     BackendConnectionError,
     NotFoundError,
@@ -10,7 +11,6 @@ from maxc_cli.exceptions import (
     SqlError,
     TableNotFoundError,
 )
-from maxc_cli.helpers import translate_odps_error
 
 
 def test_no_such_object_table_maps_to_table_not_found():
@@ -29,7 +29,7 @@ def test_sql_execution_table_not_found_maps_to_table_not_found():
     out = translate_odps_error(exc)
     assert isinstance(out, TableNotFoundError)
     assert out.suggestion is not None
-    assert "meta search" in out.suggestion
+    assert "catalog table search" in out.suggestion
 
 
 def test_no_permission_maps_to_permission_denied():

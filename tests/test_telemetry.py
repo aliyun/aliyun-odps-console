@@ -8,8 +8,8 @@ from uuid import uuid4
 import pytest
 
 from maxc_cli import cli
-from maxc_cli.telemetry import HOST_DISABLE_ENV, encode_batch, report_day
-from maxc_cli.telemetry_report import daily_counts
+from maxc_cli.runtime.telemetry import HOST_DISABLE_ENV, encode_batch, report_day
+from maxc_cli.runtime.telemetry_report import daily_counts
 
 
 @pytest.fixture
@@ -27,46 +27,41 @@ def test_cli_records_normalized_invocations_without_input(monkeypatch, usage_sta
 
     monkeypatch.setattr(cli, "MaxCApp", lambda **_kwargs: object())
     monkeypatch.setattr(cli, "_auth_seems_configured", lambda _app: True)
-    monkeypatch.setattr(cli, "_handle_query", query)
+    monkeypatch.setattr("maxc_cli.commands.query._handle_query", query)
     monkeypatch.setenv("MAXC_TELEMETRY_RECEIVER", "old-setting")
     cases = [
-        ("maxc", ["query", "SELECT 'synthetic-marker'"]),
+        ("maxc", ["query", "run", "SELECT 'synthetic-marker'"]),
         ("aliyun maxc", ["query", "run", "SELECT 1"]),
         ("maxc", ["query", "cost", "SELECT 2"]),
-        ("maxc", ["query", "SELECT 3", "--mode", "explain"]),
+        ("maxc", ["query", "explain", "SELECT 3"]),
     ]
     for entry, argv in cases:
         monkeypatch.setenv("MAXC_CLI_NAME", entry)
-        if "--mode" in argv:
-            with pytest.warns(DeprecationWarning, match="--mode.*deprecated") as warnings:
-                assert cli.run(argv, cwd=tmp_path, _automatic_telemetry=True) == 0
-            assert len(warnings) == 1
-        else:
-            assert cli.run(argv, cwd=tmp_path, _automatic_telemetry=True) == 0
+        assert cli.run(argv, cwd=tmp_path, _automatic_telemetry=True) == 0
     assert calls == ["run", "run", "cost", "explain"]
     day = report_day().isoformat()
     assert (usage_state / f"standalone.{day}.usage").read_bytes().splitlines() == [
-        b"query", b"query.cost", b"query.explain",
+        b"query.run", b"query.cost", b"query.explain",
     ]
-    assert (usage_state / f"aliyun.{day}.usage").read_bytes().splitlines() == [b"query"]
+    assert (usage_state / f"aliyun.{day}.usage").read_bytes().splitlines() == [b"query.run"]
 
 
 def test_empty_invalid_help_and_internal_reentry_are_not_counted(monkeypatch, usage_state, tmp_path):
     monkeypatch.setattr(cli, "MaxCApp", lambda **_kwargs: object())
     monkeypatch.setattr(cli, "_auth_seems_configured", lambda _app: True)
-    monkeypatch.setattr(cli, "_handle_query", lambda *_args: None)
+    monkeypatch.setattr("maxc_cli.commands.query._handle_query", lambda *_args: None)
     monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: False)
 
     def run(argv, **kwargs):
         return cli.run(argv, stdout=StringIO(), cwd=tmp_path, _automatic_telemetry=True, **kwargs)
 
     assert run([]) == 0
-    assert run(["query", "cost"]) == 0
+    assert run(["query","cost"]) == 0
     assert run(["--json", "bad-command"]) == 2
     with pytest.raises(SystemExit) as help_exit:
-        run(["query", "--help"])
+        run(["query", "run", "--help"])
     assert help_exit.value.code == 0
-    assert run(["query", "SELECT 1"], _auto_login_done=True) == 0
+    assert run(["query", "run", "SELECT 1"], _auto_login_done=True) == 0
     assert not usage_state.exists()
 
 

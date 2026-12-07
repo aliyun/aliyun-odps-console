@@ -6,7 +6,7 @@ import pytest
 
 from maxc_cli.cli import _render_human
 from maxc_cli.models import AgentHints, Envelope, SuggestedAction
-from maxc_cli.output import render_brief, render_markdown
+from maxc_cli.presentation.rendering import render_brief, render_markdown
 
 pytestmark = pytest.mark.unit
 
@@ -54,7 +54,7 @@ def test_renderers_skip_gated_action_and_use_first_safe_action() -> None:
     safe = SuggestedAction(
         id="meta.describe",
         title="Describe table",
-        command="maxc meta describe example --json",
+        command="maxc catalog table describe example --json",
     )
     envelope = Envelope(
         command="meta.search",
@@ -67,11 +67,11 @@ def test_renderers_skip_gated_action_and_use_first_safe_action() -> None:
     brief = render_brief(envelope)
 
     assert "Next Actions (fill required placeholders)" in markdown
-    assert "maxc --user-agent <user_agent> meta describe example --json" in markdown
+    assert "maxc --user-agent <user_agent> catalog table describe example --json" in markdown
     assert gated.command not in markdown
     assert (
         "next template: maxc --user-agent <user_agent> "
-        "meta describe example --json"
+        "catalog table describe example --json"
     ) in brief
     assert gated.command not in brief
 
@@ -186,13 +186,13 @@ def test_default_human_failure_does_not_render_gated_next_actions(
     from maxc_cli.exceptions import ErrorPayload
 
     action = SuggestedAction(
-        id="cache.clear",
+        id="meta.cache.clear",
         title="Clear cache",
-        command="maxc cache clear --force --json",
+        command="maxc catalog cache clear --force --json",
         **action_overrides,
     )
     envelope = Envelope(
-        command="cache.clear",
+        command="meta.cache.clear",
         status="failure",
         error=ErrorPayload(
             code="VALIDATION_ERROR",
@@ -225,8 +225,8 @@ def test_query_renderers_keep_job_scope_and_usable_logview(status, renderer):
 
 
 def test_error_logview_retains_access_but_audit_redacts_it():
-    from maxc_cli.audit import sanitize_audit_payload
     from maxc_cli.exceptions import SqlError
+    from maxc_cli.state.audit import sanitize_audit_payload
 
     url = "https://logview.example.test/logview/?h=https%3A%2F%2Fservice.example.test%2Fapi&p=proj&i=job-42&token=fixture-access"
     payload = SqlError("failed", logview=url).to_payload().to_dict()

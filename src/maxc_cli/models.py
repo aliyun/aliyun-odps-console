@@ -6,21 +6,20 @@ import shlex
 from dataclasses import dataclass, field
 from typing import Any
 
-from .utils import current_cli_entry_point, distribution_cli_text, sanitize_logview_url
+from .commands.layout import GROUPS
+from .contracts.logview import sanitize_logview_url
+from .runtime.invocation import current_cli_entry_point, distribution_cli_text
 
 _PLACEHOLDER_RE = re.compile(r'<(\w+)>')
-_CLI_COMMAND_GROUPS = frozenset({
-    "agent", "auth", "cache", "data", "job", "kb", "meta", "nl2sql", "project",
-    "query", "session",
-})
-_CLOUD_ACTION_PREFIXES = ("query", "job", "data", "project")
+_CLI_COMMAND_GROUPS = frozenset((*GROUPS, "meta", "mcp"))
+_CLOUD_ACTION_PREFIXES = ("query", "job", "data", "project", "quota.")
 _CLOUD_ACTION_IDS = frozenset({
     "auth.can-i",
     "auth.login",
     "auth.login-external",
     "auth.login-proxy",
     "auth.whoami",
-    "cache.build",
+    "meta.cache.build",
     "meta.describe",
     "meta.describe-function",
     "meta.freshness",
@@ -109,7 +108,10 @@ class SuggestedAction:
     agent_allowed: 'bool' = True
 
     def to_dict(self) -> 'dict[str, Any]':
-        command = _distribution_cli_command(self.command)
+        from .commands.layout import public_name
+        from .runtime.invocation import public_cli_command
+
+        command = _distribution_cli_command(public_cli_command(self.command))
         executable = self.executable
         placeholders = dict(self.placeholders)
         args_schema = dict(self.args_schema)
@@ -121,7 +123,7 @@ class SuggestedAction:
             args_schema.setdefault("user_agent", dict(_AGENT_USER_AGENT_SCHEMA))
             executable = False
         return {
-            "id": self.id,
+            "id": public_name(self.id),
             "title": self.title,
             "command": command,
             "executable": executable,
@@ -154,7 +156,7 @@ class AgentHints:
         if self.actions:
             rendered_actions = [a.to_dict() for a in self.actions]
             payload["actions"] = rendered_actions
-            payload["action_ids"] = [a.id for a in self.actions]
+            payload["action_ids"] = [item["id"] for item in rendered_actions]
             safe_next_actions = [
                 item["command"]
                 for action, item in zip(self.actions, rendered_actions)
@@ -184,7 +186,10 @@ class Envelope:
     version: 'str' = "2.0"
 
     def to_dict(self, *, normalize: 'bool' = True) -> 'dict[str, Any]':
-        command = _format_command_path(self.command) if normalize else self.command
+        from .commands.layout import public_name
+        from .runtime.invocation import public_command
+
+        command = _format_command_path(public_command.get() or public_name(self.command)) if normalize else self.command
         data = _normalize_data(self.command, self.data) if normalize else self.data
         metadata = dict(self.metadata)
         if metadata.get("logview"):
@@ -228,6 +233,8 @@ class QueryResult:
     session_is_select: 'bool | None' = None
     extra_metadata: 'dict[str, Any]' = field(default_factory=dict)
     effective_hints: 'dict[str, str]' = field(default_factory=dict)
+    raw_result: 'str | None' = None
+    sql_timezone: 'str | None' = None
 
 
 @dataclass
@@ -254,6 +261,7 @@ class JobInfo:
     session_project_name: 'str | None' = None
     session_is_select: 'bool | None' = None
     effective_hints: 'dict[str, str]' = field(default_factory=dict)
+    sql_timezone: 'str | None' = None
 
 
 def _format_command_path(command: 'str') -> 'str':
@@ -285,10 +293,12 @@ def _normalize_data(command: 'str', data: 'dict[str, Any]') -> 'dict[str, Any]':
             }
             if "safety" in data:
                 normalized["safety"] = data["safety"]
+            if "raw_result" in data:
+                normalized["result"]["raw_result"] = data["raw_result"]
             return normalized
         if data.get("job_id") is not None:
             return {"job": dict(data)}
-    if command in {"query.cost", "query.explain"}:
+    if command in {"query.cost", "query.explain", "query.validate"}:
         analysis = dict(data)
         safety = analysis.pop("safety", None)
         result = {"analysis": analysis}
@@ -354,31 +364,28 @@ def _normalize_data(command: 'str', data: 'dict[str, Any]') -> 'dict[str, Any]':
         return result
     if command in {"meta.list-projects", "meta.list-schemas"}:
         collection_key = "projects" if command == "meta.list-projects" else "schemas"
-        return {
+        result = {
             collection_key: data.get(collection_key, []),
-            "pagination": {
-                "total": data.get("total"),
-                "has_more": False,
-            },
+            "pagination": _collection_pagination(data),
         }
+        if "namespace_model" in data:
+            result["namespace_model"] = data["namespace_model"]
+        return result
     if command in {"meta.search", "meta.search-columns"}:
-        pagination: dict[str, Any] = {
-            "total": data.get("total"),
-            "has_more": data.get("has_more", False),
-        }
+        pagination = _collection_pagination(data)
         if data.get("limit") is not None:
             pagination["limit"] = data.get("limit")
+        search = {"keyword": data.get("keyword"), "matches": data.get("matches", [])}
+        if "scope" in data:
+            search["scope"] = data["scope"]
         return {
-            "search": {
-                "keyword": data.get("keyword"),
-                "matches": data.get("matches", []),
-            },
+            "search": search,
             "pagination": pagination,
         }
     if command == "meta.describe":
         return {"table": data}
     if command == "meta.partitions":
-        return {
+        result = {
             "table": {
                 "table_name": data.get("table_name"),
                 "schema_name": data.get("schema_name"),
@@ -386,6 +393,9 @@ def _normalize_data(command: 'str', data: 'dict[str, Any]') -> 'dict[str, Any]':
             },
             "partitions": data.get("partitions", []),
         }
+        if "next_cursor" in data:
+            result["pagination"] = _collection_pagination(data)
+        return result
     if command in {"meta.latest-partition", "meta.freshness"}:
         key = {
             "meta.latest-partition": "partition",
@@ -412,10 +422,7 @@ def _normalize_data(command: 'str', data: 'dict[str, Any]') -> 'dict[str, Any]':
     if command == "job.list":
         return {
             "jobs": data.get("jobs", []),
-            "pagination": {
-                "total": data.get("total"),
-                "has_more": data.get("has_more", False),
-            },
+            "pagination": _collection_pagination(data),
         }
     if command in {"job.status", "job.cancel"}:
         return {"job": data}
@@ -427,10 +434,17 @@ def _normalize_data(command: 'str', data: 'dict[str, Any]') -> 'dict[str, Any]':
     return data
 
 
+def _collection_pagination(data):
+    result = {"total": data.get("total"), "has_more": data.get("has_more", False)}
+    if data.get("next_cursor") is not None:
+        result["next_cursor"] = data["next_cursor"]
+    return result
+
+
 def _already_normalized(command: 'str', data: 'dict[str, Any]') -> 'bool':
     if command in {"query", "job.wait", "job.result"}:
         return _has_mapping(data, "job") or _has_mapping(data, "result", "pagination")
-    if command in {"query.cost", "query.explain"}:
+    if command in {"query.cost", "query.explain", "query.validate"}:
         return _has_mapping(data, "analysis")
     if command == "auth.whoami":
         return _has_mapping(data, "identity")
@@ -449,19 +463,19 @@ def _already_normalized(command: 'str', data: 'dict[str, Any]') -> 'bool':
     if command in {"meta.search", "meta.search-columns"}:
         return _has_mapping(data, "search", "pagination")
     if command == "meta.describe":
-        return _has_mapping(data, "table")
+        return _has_mapping(data, "table") or _has_sequence(data, "items")
     if command == "meta.partitions":
         return _has_mapping(data, "table") and _has_sequence(data, "partitions")
     if command == "meta.latest-partition":
         return _has_mapping(data, "partition")
     if command == "meta.freshness":
-        return _has_mapping(data, "freshness")
+        return _has_mapping(data, "freshness") or _has_sequence(data, "items")
     if command == "data.sample":
         return _has_mapping(data, "sample")
     if command == "data.profile":
         return _has_mapping(data, "profile")
     if command == "job.list":
-        return _has_sequence(data, "jobs") and _has_mapping(data, "pagination")
+        return _has_sequence(data, "runs") or (_has_sequence(data, "jobs") and _has_mapping(data, "pagination"))
     if command in {"job.status", "job.cancel"}:
         return _has_mapping(data, "job")
     if command == "job.diagnose":
@@ -512,6 +526,8 @@ _ACTION_TITLES: 'dict[str, str]' = {
     "meta.freshness": "Check freshness",
     "kb.ask": "Ask the MaxCompute knowledge base",
     "kb.search": "Search the MaxCompute knowledge base",
+    "knowledge.ask": "Ask the MaxCompute knowledge base",
+    "knowledge.search": "Search the MaxCompute knowledge base",
     "meta.semantic.get": "Get semantic metadata",
     "meta.semantic.set": "Set semantic metadata",
     "meta.semantic.list-missing": "List missing semantics",
@@ -524,10 +540,9 @@ _ACTION_TITLES: 'dict[str, str]' = {
     "auth.logout": "Remove saved credentials",
     "auth.whoami": "Show identity",
     "auth.can-i": "Check permissions",
-    "cache.build": "Build cache",
-    "cache.build-status": "Cache build status",
-    "cache.status": "Cache status",
-    "cache.clear": "Clear cache",
+    "meta.cache.build": "Build cache",
+    "meta.cache.status": "Cache status",
+    "meta.cache.clear": "Clear cache",
     "agent.context": "Agent context",
     "agent.doctor": "Diagnose CLI connectivity",
     "agent.skill": "Agent skill info",
@@ -552,8 +567,8 @@ _ACTION_EFFECTS: 'dict[str, str]' = {
     "job.cancel": "remote_write",
     "data.upload": "remote_write",
     "data.download": "local_write",
-    "cache.build": "local_write",
-    "cache.clear": "local_write",
+    "meta.cache.build": "local_write",
+    "meta.cache.clear": "local_write",
     "meta.semantic.set": "local_write",
     "meta.semantic.clear": "local_write",
     "session.set": "local_write",
@@ -585,6 +600,9 @@ def action(
         data=data or {},
         metadata=metadata or {},
     )
+    from .runtime.invocation import public_cli_command
+
+    command = public_cli_command(command)
     placeholders: dict[str, str] = {}
     try:
         command_tokens = shlex.split(command)
@@ -652,6 +670,7 @@ def _format_next_action(
         or _string_value(data.get("schema_name"))
         or _string_value(data.get("schema"))
     )
+    namespace = _string_value(data.get("namespace")) or _string_value(metadata.get("namespace"))
 
     if action in {"query.paginate", "query.next_page"}:
         parts = [
@@ -687,6 +706,13 @@ def _format_next_action(
         ]
         if project:
             parts.extend(["--project", _shell_arg(project, "<project>")])
+        if action == "job.diagnose":
+            diagnosis_id = _string_value(data.get("diagnosis_id"))
+            if diagnosis_id:
+                parts.extend(["--diagnosis-id", _shell_arg(diagnosis_id, "<diagnosis_id>")])
+                config_path = _string_value(metadata.get("config_path"))
+                if config_path:
+                    parts[:0] = ["--config", _shell_arg(config_path, "<config_path>")]
         if action == "job.result":
             max_rows = data.get("max_rows")
             if isinstance(max_rows, int) and not isinstance(max_rows, bool) and max_rows > 0:
@@ -851,32 +877,26 @@ def _format_next_action(
             parts.extend(["--project", "<project>"])
         parts.append("--json")
         return _cli_command(*parts)
-    if action == "cache.build":
-        parts = ["cache", "build"]
+    if action == "meta.cache.build":
+        parts = ["meta", "cache", "build"]
         if project:
             parts.extend(["--project", _shell_arg(project, "<project>")])
         if schema_name:
             parts.extend(["--schema", _shell_arg(schema_name, "<schema_name>")])
         parts.append("--json")
         return _cli_command(*parts)
-    if action == "cache.build-status":
-        parts = ["cache", "build-status"]
+    if action == "meta.cache.status":
+        parts = ["meta", "cache", "status"]
+        if project:
+            parts.extend(["--project", _shell_arg(project, "<project>")])
         if build_id:
             parts.extend(["--build-id", _shell_arg(build_id, "<build_id>")])
-        if project:
-            parts.extend(["--project", _shell_arg(project, "<project>")])
-        parts.append("--json")
-        return _cli_command(*parts)
-    if action == "cache.status":
-        parts = ["cache", "status"]
-        if project:
-            parts.extend(["--project", _shell_arg(project, "<project>")])
-        if schema_name:
+        elif schema_name:
             parts.extend(["--schema", _shell_arg(schema_name, "<schema_name>")])
         parts.append("--json")
         return _cli_command(*parts)
-    if action == "cache.clear":
-        parts = ["cache", "clear"]
+    if action == "meta.cache.clear":
+        parts = ["meta", "cache", "clear"]
         if project:
             parts.extend(["--project", _shell_arg(project, "<project>")])
         if schema_name:
@@ -914,14 +934,22 @@ def _format_next_action(
             parts.extend(["--schema", _shell_arg(schema_name, "<schema_name>")])
         parts.append("--json")
         return _cli_command(*parts)
-    if action in {"kb.ask", "kb.search"}:
+    if action in {"semantic.list", "semantic.search-context"}:
+        parts = ["semantic", "list" if action == "semantic.list" else "search-context"]
+        if action == "semantic.search-context":
+            parts.extend(["--query", _shell_arg(_string_value(data.get("query")), "<query>")])
+        if namespace:
+            parts.extend(["--namespace", namespace])
+        parts.append("--json")
+        return _cli_command(*parts)
+    if action in {"knowledge.ask", "knowledge.search", "kb.ask", "kb.search"}:
         # The echoed question is the only sensible follow-up argument, so an agent
         # can pivot from search to ask (or back) without re-typing it.
         text = _string_value(
             (data.get("answer") or {}).get("query")
             if isinstance(data.get("answer"), dict) else None
         )
-        parts = ["kb", action.split(".", 1)[1], _shell_arg(text, "<question>")]
+        parts = [*action.split(".", 1), _shell_arg(text, "<question>")]
         region = _string_value(metadata.get("region"))
         if region:
             parts.extend(["--region", _shell_arg(region, "<region>")])
@@ -1011,7 +1039,7 @@ def _cli_command(*parts: 'str', prefix: 'str | None' = None) -> 'str':
         command_prefix = prefix
     else:
         command_prefix = f"{current_cli_entry_point()} "
-        from .odps_runtime import current_agent_user_agent
+        from .backends.request_context import current_agent_user_agent
 
         user_agent = current_agent_user_agent()
         if user_agent:
@@ -1025,7 +1053,11 @@ def build_safety_block(
     effective_hints: 'dict[str, str] | None' = None,
 ) -> 'dict[str, Any]':
     """Build a safety block describing the read-only policy state."""
-    from .utils import executable_operations, sql_requires_authorization, statement_operations
+    from .sql.statements import (
+        executable_operations,
+        sql_requires_authorization,
+        statement_operations,
+    )
 
     if sql:
         operations = executable_operations(sql) or statement_operations(sql)

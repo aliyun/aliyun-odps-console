@@ -7,9 +7,9 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
+from maxc_cli.backends.request_context import configure_user_agent, set_agent_user_agent
 from maxc_cli.cli import build_parser
 from maxc_cli.models import action
-from maxc_cli.odps_runtime import configure_user_agent, set_agent_user_agent
 
 pytestmark = pytest.mark.unit
 

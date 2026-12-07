@@ -1,4 +1,4 @@
-"""Tests for the MCP transport in ``maxc_cli.backend.mcp``.
+"""Tests for the MCP transport in ``maxc_cli.backends.maxagent_mcp``.
 
 Network-free by construction: token minting is injected and HTTP goes through a
 stub opener. These pin the behaviours that are expensive to diagnose from a CLI
@@ -17,7 +17,7 @@ import pytest
 
 pytestmark = pytest.mark.unit
 
-from maxc_cli.backend.mcp import (
+from maxc_cli.backends.maxagent_mcp import (
     DEFAULT_PROTOCOL_VERSION,
     CatalogMcpTokenProvider,
     McpError,
@@ -327,6 +327,17 @@ def test_client_retries_401_once_with_a_fresh_token() -> None:
     assert result["structuredContent"]["ok"] is True
     assert mints["n"] == 2, "expired bearer should trigger exactly one re-mint"
     assert len(client._opener.requests) == 2
+
+
+def test_client_can_disable_unauthorized_retry_for_one_logical_call() -> None:
+    unauthorized = urllib.error.HTTPError(
+        "https://mcp.example.com/mcp", 401, "Unauthorized", {}, io.BytesIO(b"invalid token")
+    )
+    client = _client([unauthorized, _tool_call_result()])
+    with pytest.raises(McpRequestError) as excinfo:
+        client.call_tool("t", {}, retry_unauthorized=False)
+    assert excinfo.value.status == 401
+    assert len(client._opener.requests) == 1
 
 
 def test_client_does_not_retry_non_401() -> None:

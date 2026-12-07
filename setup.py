@@ -27,6 +27,7 @@ setup(
             "skills/references/*.md",
             "skills/agents/*.yaml",
         ],
+        "maxc_cli.contracts": ["ops_write_schemas.json"],
     },
     classifiers=[
         "Programming Language :: Python :: 3",
@@ -38,8 +39,11 @@ setup(
         "Programming Language :: Python :: 3.14",
     ],
     install_requires=[
+        "alibabacloud-tea-openapi>=0.4.8,<0.5",
+        "jsonschema>=4.18,<5",
         "PyYAML>=5.4",
         "pyodps>=0.12.0",
+        "tzdata>=2025.2",
     ],
     entry_points={
         "console_scripts": [

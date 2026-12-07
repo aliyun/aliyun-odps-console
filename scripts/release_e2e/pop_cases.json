@@ -1,0 +1,1347 @@
+{
+  "reads": {
+    "permission.role.acl.get": {
+      "request": {
+        "project": "test_project",
+        "roleName": "analytics"
+      },
+      "wire": [
+        "GET GetRoleAcl /api/v1/projects/test_project/roles/analytics/roleAcl"
+      ],
+      "args": [
+        "--view",
+        "role"
+      ]
+    },
+    "permission.can-i": {
+      "request": {
+        "project": "test_project",
+        "schema": "default",
+        "table": "events",
+        "action": "select"
+      },
+      "wire": [
+        "POST GetAclAuthInfo /api/v1/projects/test_project/auth"
+      ],
+      "args": [
+        "--source",
+        "control-plane"
+      ]
+    },
+    "permission.audit.project": {
+      "request": {
+        "projects": [
+          "test_project"
+        ],
+        "dimensions": [
+          "trusted"
+        ]
+      },
+      "wire": [
+        "GET GetTrustedProjects /api/v1/projects/test_project/trustedProjects"
+      ]
+    },
+    "permission.role.policy": {
+      "request": {
+        "project": "test_project",
+        "role": "analytics"
+      },
+      "wire": [
+        "GET GetRolePolicy /api/v1/projects/test_project/roles/analytics/policy"
+      ]
+    },
+    "permission.project.trusted-projects.list": {
+      "request": {
+        "project": "test_project"
+      },
+      "wire": [
+        "GET GetTrustedProjects /api/v1/projects/test_project/trustedProjects"
+      ]
+    },
+    "permission.user.permissions": {
+      "request": {
+        "project": "test_project",
+        "userName": "ALIYUN$example"
+      },
+      "wire": [
+        "GET ListUserPermissionsByProject /api/v1/projects/user/Permissions"
+      ]
+    },
+    "billing.instance.get": {
+      "request": {
+        "billingCycle": "2026-01",
+        "instanceId": "test_project;cn-shanghai",
+        "page": {
+          "limit": 5
+        }
+      },
+      "wire": [
+        "POST DescribeInstanceBill /"
+      ]
+    },
+    "billing.daily-summary": {
+      "request": {
+        "scope": {
+          "kind": "source_project_id",
+          "name": "test_project"
+        },
+        "window": {
+          "start": "2026-01-01",
+          "end": "2026-01-02"
+        },
+        "groupBy": [
+          "fee_item"
+        ]
+      },
+      "wire": [
+        "POST SumBillsByDate /api/v1/bills/sumByDate"
+      ]
+    },
+    "billing.estimate": {
+      "request": {
+        "scope": {
+          "kind": "principal"
+        },
+        "window": {
+          "start": "2026-01-01",
+          "end": "2026-01-02"
+        },
+        "grain": "summary"
+      },
+      "wire": [
+        "POST SumBills /api/v1/bills/sum"
+      ]
+    },
+    "billing.metering": {
+      "request": {
+        "project": "test_project",
+        "section": "records",
+        "window": {
+          "start": "2026-01-01T00:00:00+08:00",
+          "end": "2026-01-02T00:00:00+08:00"
+        }
+      },
+      "wire": [
+        "POST SumComputeMetricsByRecord /api/v1/computeMetrics/sumByRecord"
+      ]
+    },
+    "data.tunnel.detail": {
+      "request": {
+        "project": "test_project",
+        "metric": "request_detail",
+        "window": {
+          "start": "2026-01-01T00:00:00+08:00",
+          "end": "2026-01-02T00:00:00+08:00"
+        }
+      },
+      "wire": [
+        "POST QueryTunnelMetricDetail /api/v1/observations/tunnel/request_detail/detail"
+      ]
+    },
+    "job.count": {
+      "request": {
+        "scope": "principal",
+        "window": {
+          "start": "2026-01-01T00:00:00+08:00",
+          "end": "2026-01-02T00:00:00+08:00"
+        }
+      },
+      "wire": [
+        "GET GetJobCount /api/v1/jobs/count"
+      ]
+    },
+    "job.evidence": {
+      "request": {
+        "target": {
+          "project": "test_project",
+          "instanceId": "20260101000000000abcdef"
+        },
+        "sections": [
+          "context"
+        ]
+      },
+      "wire": [
+        "GET GetJobInfo /api/v1/jobs/20260101000000000abcdef/info"
+      ]
+    },
+    "job.metrics": {
+      "request": {
+        "scope": "principal",
+        "window": {
+          "start": "2026-01-01T00:00:00+08:00",
+          "end": "2026-01-02T00:00:00+08:00"
+        },
+        "metrics": [
+          "input_bytes"
+        ]
+      },
+      "wire": [
+        "POST ListJobMetric /api/v1/jobs/metric"
+      ]
+    },
+    "schedule.maxcompute.get": {
+      "request": {
+        "project": "test_project",
+        "schema": "default",
+        "name": "daily_task"
+      },
+      "wire": [
+        "GET GetPeriodicTask /api/v1/projects/test_project/periodicTasks/daily_task"
+      ]
+    },
+    "schedule.maxcompute.list": {
+      "request": {
+        "project": "test_project",
+        "page": {
+          "limit": 5
+        }
+      },
+      "wire": [
+        "GET ListPeriodicTasks /api/v1/projects/test_project/periodicTasks"
+      ]
+    },
+    "schedule.maxcompute.runs": {
+      "request": {
+        "project": "test_project",
+        "schema": "default",
+        "name": "daily_task",
+        "window": {
+          "start": "2026-01-01T00:00:00+08:00",
+          "end": "2026-01-02T00:00:00+08:00"
+        },
+        "page": {
+          "limit": 5
+        }
+      },
+      "wire": [
+        "GET ListPeriodicTaskJobs /api/v1/projects/test_project/periodicTasks/daily_task/jobs"
+      ]
+    },
+    "job.snapshot": {
+      "request": {
+        "project": "test_project",
+        "window": {
+          "start": "2026-01-01T00:00:00+08:00",
+          "end": "2026-01-02T00:00:00+08:00"
+        }
+      },
+      "wire": [
+        "POST ListJobSnapshotInfos /api/v1/jobs/snapshot"
+      ]
+    },
+    "job.top": {
+      "request": {
+        "scope": "principal",
+        "metric": "cpu",
+        "window": {
+          "start": "2026-01-01T00:00:00+08:00",
+          "end": "2026-01-02T00:00:00+08:00"
+        },
+        "page": {
+          "limit": 5
+        }
+      },
+      "wire": [
+        "POST ListJobInfos /api/v1/jobs"
+      ]
+    },
+    "optimize.sql.top-jobs": {
+      "request": {
+        "bizDate": "20260101",
+        "limit": 3
+      },
+      "wire": [
+        "GET ListSqlAiTuningTopJobs /api/v1/maxagent/sqlAiTuningTopJobs"
+      ]
+    },
+    "catalog.resource.list": {
+      "request": {
+        "project": "test_project",
+        "page": {
+          "limit": 10
+        }
+      },
+      "wire": [
+        "GET ListResources /api/v1/projects/test_project/resources"
+      ]
+    },
+    "network.endpoint.list": {
+      "request": {},
+      "wire": [
+        "GET ListEndpointByRegion /api/v1/endpoints"
+      ]
+    },
+    "project.properties.get": {
+      "request": {
+        "project": "test_project"
+      },
+      "wire": [
+        "GET GetProjectProperties /api/v1/projects/test_project/properties"
+      ]
+    },
+    "permission.user.get": {
+      "request": {
+        "project": "test_project",
+        "userId": "example_user"
+      },
+      "wire": [
+        "GET GetUserInfoByProject /api/v1/projects/test_project/usersInfo/example_user"
+      ]
+    },
+    "permission.user.list": {
+      "request": {
+        "project": "test_project",
+        "page": {
+          "limit": 10
+        }
+      },
+      "wire": [
+        "GET PageQueryProjectUserInfo /api/v1/projects/test_project/userInfo/pageQuery"
+      ]
+    },
+    "recovery.cross-region.list": {
+      "request": {
+        "project": "example_project"
+      },
+      "wire": [
+        "GET ListCrossRegionReplications /api/v1/crossRegionReplications"
+      ]
+    },
+    "tenant.binding.list": {
+      "request": {
+        "section": "object",
+        "name": "example_link",
+        "type": "networklink"
+      },
+      "wire": [
+        "GET ListTenantObjectBindings /api/v1/tenants/objectBindings"
+      ]
+    },
+    "quota.active-projects": {
+      "request": {
+        "nickname": "os_my_quota"
+      },
+      "wire": [
+        "POST ListQuotaRecentlyActiveProjects /api/v1/quotas/os_my_quota/recentlyActiveProjects"
+      ]
+    },
+    "quota.plan.effective": {
+      "request": {
+        "nickname": "os_my_quota"
+      },
+      "wire": [
+        "GET GetEffectivePlan /api/v1/quotas/os_my_quota/effectivePlan/"
+      ]
+    },
+    "quota.plan.get": {
+      "request": {
+        "nickname": "os_my_quota",
+        "planName": "weekday"
+      },
+      "wire": [
+        "GET GetQuotaPlan /api/v1/quotas/os_my_quota/plans/weekday"
+      ]
+    },
+    "quota.plan.list": {
+      "request": {
+        "nickname": "os_my_quota"
+      },
+      "wire": [
+        "GET ListQuotasPlans /api/v1/quotas/os_my_quota/plans"
+      ]
+    },
+    "quota.routing-rule.get": {
+      "request": {
+        "quotaPath": "fixture#child",
+        "ruleName": "example_rule"
+      },
+      "wire": [
+        "GET GetQuotaRoutingRule /api/v1/quotaRoutingRules/example_rule"
+      ]
+    },
+    "quota.routing-rule.list": {
+      "request": {
+        "quotaPath": "fixture#child"
+      },
+      "wire": [
+        "GET ListQuotaRoutingRules /api/v1/quotaRoutingRules"
+      ]
+    },
+    "quota.schedule.get": {
+      "request": {
+        "nickname": "os_my_quota",
+        "displayTimezone": "UTC+8"
+      },
+      "wire": [
+        "GET GetQuotaSchedule /api/v1/quotas/os_my_quota/schedule"
+      ]
+    },
+    "schedule.maxagent.get": {
+      "request": {
+        "taskId": "example_task"
+      },
+      "wire": [
+        "GET GetTimeTask /api/v1/maxagent/timeTask"
+      ]
+    },
+    "schedule.maxagent.list": {
+      "request": {
+        "limit": 3
+      },
+      "wire": [
+        "GET ListTimeTask /api/v1/maxagent/timeTask/list"
+      ]
+    },
+    "schedule.maxagent.runs": {
+      "request": {
+        "taskId": "example_task",
+        "limit": 3
+      },
+      "wire": [
+        "GET ListTimeTaskExecution /api/v1/maxagent/timeTaskExecution/list"
+      ]
+    },
+    "optimize.auto-cluster.utility": {
+      "request": {
+        "project": "test_project"
+      },
+      "wire": [
+        "GET GetAutoClusterUtilityByProject /api/v1/projects/test_project/autoCluster/utility"
+      ],
+      "args": [
+        "--view",
+        "project"
+      ]
+    },
+    "optimize.auto-cluster.list": {
+      "request": {
+        "project": "test_project",
+        "page": {
+          "limit": 5
+        }
+      },
+      "wire": [
+        "GET ListAutoClusterInfoByProject /api/v1/projects/test_project/autoCluster/info"
+      ]
+    },
+    "optimize.auto-cluster.recommendations": {
+      "request": {
+        "project": "test_project"
+      },
+      "wire": [
+        "GET ListAutoClusterSuggestionByProject /api/v1/projects/test_project/autoCluster/suggestion"
+      ]
+    },
+    "storage.partition.list": {
+      "request": {
+        "project": "test_project",
+        "schema": "default",
+        "table": "events",
+        "date": "20260101"
+      },
+      "wire": [
+        "GET ListStoragePartitionsInfo /api/v1/observations/analysis/storage/projects/test_project/tables/events/partitionsInfo"
+      ]
+    },
+    "optimize.materialized-view.auto.trend": {
+      "request": {
+        "project": "test_project",
+        "from": "2026-01-01",
+        "to": "2026-01-07",
+        "type": "savedCu",
+        "isAccumulate": false
+      },
+      "wire": [
+        "GET GetAutoMvUtilityTrendByProject /api/v2/projects/test_project/autoMv/trend"
+      ]
+    },
+    "optimize.materialized-view.list": {
+      "request": {
+        "project": "test_project",
+        "page": {
+          "limit": 5
+        }
+      },
+      "wire": [
+        "GET ListMaterializedViews /api/v2/projects/test_project/materializedViews"
+      ]
+    },
+    "optimize.materialized-view.recommendation-utility": {
+      "request": {
+        "project": "test_project"
+      },
+      "wire": [
+        "GET GetMvRecommendationsUtilityByProject /api/v2/projects/test_project/mvRecommendationsUtility"
+      ]
+    },
+    "optimize.materialized-view.recommendations": {
+      "request": {
+        "scope": "principal",
+        "from": "20260101",
+        "to": "20260107",
+        "page": {
+          "limit": 5
+        }
+      },
+      "wire": [
+        "GET ListMvRecommendations /api/v2/mvRecommendations/projects"
+      ]
+    },
+    "storage.recommendations": {
+      "request": {
+        "scope": {
+          "kind": "project",
+          "name": "test_project"
+        }
+      },
+      "wire": [
+        "GET GetStorageSuggestionSummaryByProject /api/v1/observations/analysis/storage/cost/test_project/summary"
+      ]
+    },
+    "storage.trend": {
+      "request": {
+        "project": "test_project",
+        "metric": "size",
+        "window": {
+          "start": "2026-01-01T00:00:00+08:00",
+          "end": "2026-01-02T00:00:00+08:00"
+        }
+      },
+      "wire": [
+        "POST QueryStorageMetric /api/v1/observations/storage/summary"
+      ]
+    },
+    "storage.usage": {
+      "request": {
+        "scope": {
+          "kind": "principal"
+        },
+        "date": "20260101"
+      },
+      "wire": [
+        "GET GetStorageSizeSummary /api/v1/observations/analysis/storage/size"
+      ]
+    },
+    "data.tunnel.metrics": {
+      "request": {
+        "project": "test_project",
+        "quota": {
+          "name": "default"
+        },
+        "window": {
+          "start": "2026-01-01T00:00:00+08:00",
+          "end": "2026-01-02T00:00:00+08:00"
+        },
+        "metrics": [
+          "throughput"
+        ],
+        "grain": "timeseries"
+      },
+      "wire": [
+        "POST QueryTunnelMetric /api/v1/observations/tunnel/throughput"
+      ]
+    },
+    "quota.metrics": {
+      "request": {
+        "quota": {
+          "name": "analytics"
+        },
+        "window": {
+          "start": "2026-01-01T00:00:00+08:00",
+          "end": "2026-01-02T00:00:00+08:00"
+        },
+        "metrics": [
+          "cpu"
+        ]
+      },
+      "wire": [
+        "GET QueryQuota /api/v1/quotas/analytics/query",
+        "POST QueryQuotaMetric /api/v1/observations/quota/cpu"
+      ]
+    },
+    "tenant.get": {
+      "request": {},
+      "wire": [
+        "GET GetTenant /api/v1/tenants"
+      ]
+    },
+    "permission.role.list": {
+      "request": {},
+      "wire": [
+        "GET ListAllTenantRoles /api/v1/tenants/roles"
+      ],
+      "args": [
+        "--view",
+        "tenant"
+      ]
+    },
+    "catalog.resource.get": {
+      "request": {
+        "project": "test_project",
+        "resourceName": "example"
+      },
+      "wire": [
+        "GET GetResourceInfo /api/v1/projects/test_project/resources/example"
+      ]
+    },
+    "permission.package.list": {
+      "request": {
+        "project": "test_project"
+      },
+      "wire": [
+        "GET ListPackages /api/v1/projects/test_project/packages"
+      ]
+    },
+    "network.link.list": {
+      "request": {},
+      "wire": [
+        "GET ListNetworkLinks /api/v1/tenants/networklinks"
+      ]
+    },
+    "network.link.get": {
+      "request": {
+        "networkLinkName": "example"
+      },
+      "wire": [
+        "GET GetNetworkLink /api/v1/tenants/networklinks/example"
+      ]
+    },
+    "job.image.list": {
+      "request": {},
+      "wire": [
+        "GET ListImages /api/v1/images"
+      ],
+      "args": [
+        "--view",
+        "custom"
+      ]
+    },
+    "project.status.get": {
+      "request": {
+        "project": "test_project"
+      },
+      "wire": [
+        "GET GetProject /api/v1/projects/test_project"
+      ]
+    },
+    "project.default-quota.get": {
+      "request": {
+        "project": "test_project"
+      },
+      "wire": [
+        "GET GetProject /api/v1/projects/test_project"
+      ]
+    },
+    "recovery.same-city.check-support": {
+      "request": {},
+      "wire": [
+        "GET GetIfSupportMultiAz /api/v1/projects/multiAz/support"
+      ]
+    },
+    "network.project.egress.list": {
+      "request": {
+        "project": "test_project"
+      },
+      "wire": [
+        "GET ListOutboundInternetAddress /api/v1/projects/test_project/outboundInternetAddress"
+      ]
+    },
+    "project.external.list": {
+      "request": {},
+      "wire": [
+        "GET ListExternalProject /api/v1/externalProjects"
+      ]
+    },
+    "project.external.get": {
+      "request": {
+        "project": "test_project"
+      },
+      "wire": [
+        "GET GetExternalProject /api/v1/externalProjects/test_project"
+      ]
+    },
+    "recovery.cross-region.regions": {
+      "request": {
+        "project": "test_project"
+      },
+      "wire": [
+        "GET ListAvailableReplicationRegions /api/v1/crossRegionReplications/test_project/availableReplicationRegions"
+      ]
+    },
+    "recovery.cross-region.get": {
+      "request": {
+        "project": "test_project"
+      },
+      "wire": [
+        "GET GetCrossRegionReplication /api/v1/crossRegionReplications/test_project"
+      ]
+    },
+    "recovery.cross-region.trend": {
+      "request": {
+        "project": "test_project",
+        "backupRegion": "cn-beijing",
+        "startDate": "2026-01-01",
+        "endDate": "2026-01-02"
+      },
+      "wire": [
+        "GET GetCrossRegionReplicationTrends /api/v1/crossRegionReplications/test_project/repTrends"
+      ]
+    },
+    "recovery.cross-region.tables": {
+      "request": {
+        "project": "test_project",
+        "backupRegion": "cn-beijing"
+      },
+      "wire": [
+        "GET ListCrossRegionRepTables /api/v1/crossRegionReplications/test_project/tables"
+      ]
+    },
+    "recovery.cross-region.partitions": {
+      "request": {
+        "project": "test_project",
+        "table": "events",
+        "backupRegion": "cn-beijing"
+      },
+      "wire": [
+        "GET ListCrossRegionRepPartitions /api/v1/crossRegionReplications/test_project/events/partitions"
+      ]
+    },
+    "recovery.same-city.list": {
+      "request": {
+        "project": "test_project"
+      },
+      "wire": [
+        "GET ListDisasterRecoveries /api/v1/disasterRecoveries"
+      ]
+    },
+    "recovery.same-city.zones": {
+      "request": {
+        "project": "test_project"
+      },
+      "wire": [
+        "GET ListDisasterRecoveryAz /api/v1/disasterRecoveries/test_project/az"
+      ]
+    },
+    "recovery.same-city.get": {
+      "request": {
+        "project": "test_project"
+      },
+      "wire": [
+        "GET GetDisasterRecovery /api/v1/disasterRecoveries/test_project"
+      ]
+    },
+    "recovery.same-city.tables": {
+      "request": {
+        "project": "test_project"
+      },
+      "wire": [
+        "GET ListDisasterRecoveryTables /api/v1/disasterRecoveries/test_project/tables"
+      ]
+    },
+    "recovery.same-city.partitions": {
+      "request": {
+        "project": "test_project",
+        "table": "events"
+      },
+      "wire": [
+        "GET ListDisasterRecoveryPartitions /api/v1/disasterRecoveries/test_project/tables/events/partitions"
+      ]
+    },
+    "recovery.same-city.progress": {
+      "request": {
+        "project": "test_project"
+      },
+      "wire": [
+        "GET ListProjectDrProgress /api/v1/disasterRecoveriesProgress"
+      ]
+    },
+    "optimize.auto-cluster.get": {
+      "request": {
+        "project": "test_project",
+        "table": "events"
+      },
+      "wire": [
+        "GET GetAutoClusterInfo /api/v1/projects/test_project/tables/events/autoCluster/info"
+      ]
+    },
+    "optimize.auto-cluster.jobs": {
+      "request": {
+        "project": "test_project",
+        "table": "events"
+      },
+      "wire": [
+        "GET ListAutoClusterJobInfo /api/v1/projects/test_project/tables/events/autoCluster/jobInfo"
+      ],
+      "args": [
+        "--view",
+        "history"
+      ]
+    },
+    "storage.summary": {
+      "request": {
+        "date": "20260101"
+      },
+      "wire": [
+        "GET GetStorageAmountSummary /api/v1/observations/analysis/storage/amount"
+      ]
+    },
+    "storage.compare": {
+      "request": {
+        "type": "size",
+        "beginDate": "2026-01-01",
+        "endDate": "2026-01-02"
+      },
+      "wire": [
+        "GET GetStorageSummaryCompared /api/v1/observations/analysis/storage/size/compared"
+      ]
+    },
+    "storage.project.list": {
+      "request": {
+        "date": "20260101"
+      },
+      "wire": [
+        "GET ListStorageProjectsInfo /api/v1/observations/analysis/storage/projectsInfo"
+      ]
+    },
+    "storage.partition.get": {
+      "request": {
+        "project": "test_project",
+        "table": "events",
+        "date": "20260101",
+        "partitionName": "ds=20260101"
+      },
+      "wire": [
+        "GET ListStoragePartitionsInfo /api/v1/observations/analysis/storage/projects/test_project/tables/events/partitionsInfo"
+      ]
+    },
+    "storage.estimate": {
+      "request": {
+        "project": "test_project",
+        "table": "events",
+        "dayToLowFrequency": 30,
+        "dayToLongTerm": 120
+      },
+      "wire": [
+        "GET GetStorageSuggestionEstimateInfo /api/v1/observations/analysis/storage/cost/test_project/estimateInfo"
+      ],
+      "args": [
+        "--view",
+        "table"
+      ]
+    },
+    "optimize.materialized-view.get": {
+      "request": {
+        "project": "test_project",
+        "name": "example"
+      },
+      "wire": [
+        "GET GetMaterializedView /api/v2/projects/test_project/materializedViews/example"
+      ]
+    },
+    "optimize.materialized-view.status": {
+      "request": {
+        "project": "test_project",
+        "name": "example"
+      },
+      "wire": [
+        "GET GetMaterializedViewStatus /api/v2/projects/test_project/materializedViews/example/status"
+      ]
+    },
+    "optimize.materialized-view.utility": {
+      "request": {
+        "project": "test_project",
+        "sinceCreated": false
+      },
+      "wire": [
+        "GET GetMaterializedViewsUtilityByProject /api/v2/projects/test_project/materializedViewsUtility"
+      ],
+      "args": [
+        "--view",
+        "project"
+      ]
+    },
+    "optimize.materialized-view.auto.list": {
+      "request": {
+        "project": "test_project",
+        "from": "20260101",
+        "to": "20260102"
+      },
+      "wire": [
+        "GET ListAutoMvByProject /api/v2/projects/test_project/autoMv/info"
+      ],
+      "args": [
+        "--view",
+        "project"
+      ]
+    },
+    "optimize.materialized-view.auto.projects": {
+      "request": {},
+      "wire": [
+        "GET ListAutoMvProjects /api/v2/projects/autoMv/properties"
+      ]
+    },
+    "optimize.materialized-view.auto.get": {
+      "request": {
+        "project": "test_project",
+        "name": "example"
+      },
+      "wire": [
+        "GET GetAutoMvDetail /api/v2/projects/test_project/autoMv/example/detail"
+      ]
+    },
+    "optimize.materialized-view.auto.utility": {
+      "request": {
+        "project": "test_project",
+        "from": "20260101",
+        "to": "20260102"
+      },
+      "wire": [
+        "GET GetAutoMvUtilityByProject /api/v2/projects/test_project/autoMv/utility"
+      ],
+      "args": [
+        "--view",
+        "project"
+      ]
+    },
+    "optimize.materialized-view.jobs": {
+      "request": {
+        "project": "test_project",
+        "name": "example"
+      },
+      "wire": [
+        "GET ListMaterializedViewJobInfo /api/v2/projects/test_project/materializedViews/example/jobs"
+      ],
+      "args": [
+        "--view",
+        "view"
+      ]
+    },
+    "optimize.sql.stats": {
+      "request": {
+        "bizDate": "20260101"
+      },
+      "wire": [
+        "GET GetSqlAiTuningStats /api/v1/maxagent/sqlAiTuningStats"
+      ]
+    },
+    "optimize.sql.savings-ranking": {
+      "request": {
+        "bizDate": "20260101"
+      },
+      "wire": [
+        "GET GetSqlAiTuningSavingsRanking /api/v1/maxagent/sqlAiTuningSavingsRanking"
+      ]
+    },
+    "billing.settlement.get": {
+      "request": {
+        "billingCycle": "2026-01",
+        "recordId": "fixture-bill"
+      },
+      "wire": [
+        "POST QuerySettleBill /"
+      ]
+    }
+  },
+  "writes": {
+    "permission.role.create": {
+      "request": {
+        "project_name": "test_project",
+        "role_name": "fixture"
+      },
+      "wire": [
+        "POST CreateRole /api/v1/projects/test_project/roles"
+      ]
+    },
+    "permission.role.update": {
+      "request": {
+        "project_name": "test_project",
+        "role_name": "fixture",
+        "clear_policy": true
+      },
+      "wire": [
+        "PUT UpdateRole /api/v1/projects/test_project/roles/fixture"
+      ]
+    },
+    "permission.role.members.update": {
+      "request": {
+        "project_name": "test_project",
+        "role_name": "fixture",
+        "add_user_names": [
+          "ALIYUN$fixture"
+        ]
+      },
+      "wire": [
+        "PUT UpdateUsersToRole /api/v1/projects/test_project/roles/fixture/users"
+      ]
+    },
+    "recovery.same-city.create": {
+      "request": {
+        "acknowledge_resource_change": true,
+        "project_name": "test_project"
+      },
+      "wire": [
+        "POST CreateDisasterRecovery /api/v1/disasterRecoveries"
+      ]
+    },
+    "recovery.same-city.delete": {
+      "request": {
+        "confirm_project_name": "test_project",
+        "project_name": "test_project"
+      },
+      "wire": [
+        "DELETE DeleteDisasterRecovery /api/v1/disasterRecoveries/test_project"
+      ]
+    },
+    "network.link.create": {
+      "request": {
+        "network_link_name": "fixture",
+        "security_group_id": "sg-fixture",
+        "vpc_id": "vpc-fixture",
+        "vswitch_id": "vsw-fixture"
+      },
+      "wire": [
+        "POST CreateNetworkLink /api/v1/tenants/networklinks"
+      ]
+    },
+    "network.link.delete": {
+      "request": {
+        "confirm_network_link_name": "fixture",
+        "network_link_name": "fixture"
+      },
+      "wire": [
+        "DELETE RemoveNetworkLink /api/v1/tenants/networklinks/fixture"
+      ]
+    },
+    "permission.package.create": {
+      "request": {
+        "package_name": "fixture",
+        "project_name": "test_project"
+      },
+      "wire": [
+        "POST CreatePackage /api/v1/projects/test_project/packages"
+      ]
+    },
+    "permission.package.update": {
+      "request": {
+        "package_name": "fixture",
+        "project_name": "test_project",
+        "add": {
+          "allowed_project_list": [
+            {
+              "project_name": "fixture_allowed"
+            }
+          ]
+        }
+      },
+      "wire": [
+        "PUT UpdatePackage /api/v1/projects/test_project/packages/fixture"
+      ]
+    },
+    "project.create": {
+      "request": {
+        "default_quota": "fixture",
+        "project_name": "test_project"
+      },
+      "wire": [
+        "POST CreateProject /api/v1/projects"
+      ]
+    },
+    "project.default-quota.set": {
+      "request": {
+        "project_name": "test_project",
+        "quota_nickname": "fixture"
+      },
+      "wire": [
+        "PUT UpdateProjectDefaultQuota /api/v1/projects/test_project/quota"
+      ]
+    },
+    "network.project.ip-allowlist.update": {
+      "request": {
+        "project_name": "test_project",
+        "ip_list": [
+          "192.0.2.1"
+        ]
+      },
+      "wire": [
+        "PUT UpdateProjectIpWhiteList /api/v1/projects/test_project/ipWhiteList"
+      ]
+    },
+    "network.project.egress.update": {
+      "request": {
+        "new_address_list": [
+          "fixture"
+        ],
+        "old_address_list": [
+          "fixture"
+        ],
+        "project_name": "test_project"
+      },
+      "wire": [
+        "POST UpdateOutboundInternetAddress /api/v1/projects/test_project/outboundInternetAddress"
+      ]
+    },
+    "project.status.set": {
+      "request": {
+        "project_name": "test_project",
+        "status": "available"
+      },
+      "wire": [
+        "PUT UpdateProjectStatus /api/v1/projects/test_project/status"
+      ]
+    },
+    "permission.project.trusted-projects.update": {
+      "request": {
+        "project_name": "test_project",
+        "add_project_names": [
+          "fixture_trusted"
+        ]
+      },
+      "wire": [
+        "PUT UpdateProjectTrustedProjects /api/v1/projects/test_project/trustedProjects"
+      ]
+    },
+    "project.description.update": {
+      "request": {
+        "comment": "fixture",
+        "project_name": "test_project"
+      },
+      "wire": [
+        "PUT UpdateProjectBasicMeta /api/v1/projects/test_project/meta"
+      ]
+    },
+    "project.properties.update": {
+      "request": {
+        "project_name": "test_project",
+        "properties": {
+          "odps.sql.validate.orderby.limit": "false"
+        }
+      },
+      "wire": [
+        "PATCH UpdateProjectProperties /api/v1/projects/test_project/properties"
+      ]
+    },
+    "permission.project.security.update": {
+      "request": {
+        "project_name": "test_project",
+        "label_security": false
+      },
+      "wire": [
+        "PUT UpdateProjectSecurity /api/v1/projects/test_project/security"
+      ]
+    },
+    "permission.project.tenant-role.update": {
+      "request": {
+        "action": "enable",
+        "project_name": "test_project",
+        "role_name": "fixture"
+      },
+      "wire": [
+        "POST UpdateTenantRole /api/v1/projects/test_project/tenantRoles/fixture"
+      ]
+    },
+    "recovery.cross-region.create": {
+      "request": {
+        "acknowledge_cost_and_replication": true,
+        "backup_region": "cn-hangzhou",
+        "project_name": "test_project"
+      },
+      "wire": [
+        "POST CreateCrossRegionReplication /api/v1/crossRegionReplications"
+      ]
+    },
+    "recovery.cross-region.delete": {
+      "request": {
+        "confirm_project_name": "test_project",
+        "project_name": "test_project"
+      },
+      "wire": [
+        "DELETE DeleteCrossRegionReplication /api/v1/crossRegionReplications/test_project"
+      ]
+    },
+    "catalog.schema.create": {
+      "request": {
+        "project_name": "test_project",
+        "schema_name": "fixture"
+      },
+      "wire": [
+        "POST CreateSchema /api/v1/projects/test_project/schemas/fixture"
+      ]
+    },
+    "storage.tier.set": {
+      "request": {
+        "items": [
+          {
+            "storage_tier": "standard",
+            "table_name": "fixture"
+          }
+        ],
+        "project_name": "test_project"
+      },
+      "wire": [
+        "PUT SetTableStorageTier /api/v1/projects/test_project/tables/storageTier"
+      ]
+    },
+    "storage.lifecycle.update": {
+      "request": {
+        "project_name": "test_project",
+        "table_name": "fixture",
+        "tier_to_low_frequency": {
+          "days_after_last_modification_greater_than": 30
+        }
+      },
+      "wire": [
+        "PUT UpdateTableLifecycle /api/v1/projects/test_project/tables/fixture/lifecycleConfig"
+      ]
+    },
+    "quota.plan.create": {
+      "request": {
+        "plan": {
+          "name": "fixture",
+          "quota": {
+            "nick_name": "fixture"
+          }
+        },
+        "quota_nickname": "fixture"
+      },
+      "wire": [
+        "POST CreateQuotaPlan /api/v1/quotas/fixture/plans"
+      ]
+    },
+    "quota.plan.delete": {
+      "request": {
+        "confirm_plan_name": "fixture",
+        "plan_name": "fixture",
+        "quota_nickname": "fixture"
+      },
+      "wire": [
+        "DELETE DeleteQuotaPlan /api/v1/quotas/fixture/plans/fixture"
+      ]
+    },
+    "quota.plan.update": {
+      "request": {
+        "plan": {
+          "name": "fixture",
+          "quota": {
+            "nick_name": "fixture"
+          }
+        },
+        "plan_name": "fixture",
+        "quota_nickname": "fixture"
+      },
+      "wire": [
+        "PUT UpdateQuotaPlan /api/v1/quotas/fixture/plans/fixture"
+      ]
+    },
+    "quota.routing-rule.create": {
+      "request": {
+        "quota_nickname": "fixture",
+        "rule": {
+          "mode": "fixture",
+          "name": "fixture"
+        }
+      },
+      "wire": [
+        "POST CreateQuotaRoutingRule /api/v1/quotaRoutingRules"
+      ]
+    },
+    "quota.routing-rule.delete": {
+      "request": {
+        "confirm_rule_name": "fixture",
+        "quota_nickname": "fixture",
+        "rule_name": "fixture"
+      },
+      "wire": [
+        "DELETE RemoveQuotaRoutingRule /api/v1/quotaRoutingRules/fixture"
+      ]
+    },
+    "quota.routing-rule.update": {
+      "request": {
+        "quota_nickname": "fixture",
+        "rule": {
+          "mode": "fixture",
+          "name": "fixture"
+        },
+        "rule_name": "fixture"
+      },
+      "wire": [
+        "PUT UpdateQuotaRoutingRule /api/v1/quotaRoutingRules/fixture"
+      ]
+    },
+    "quota.schedule.update": {
+      "request": {
+        "quota_nickname": "fixture",
+        "schedules": [
+          {
+            "type": "daily",
+            "plan": "fixture",
+            "timezone": "UTC+8",
+            "condition": {
+              "at": "09:00"
+            }
+          }
+        ]
+      },
+      "wire": [
+        "PUT UpdateQuotaSchedule /api/v1/quotas/fixture/schedule"
+      ]
+    },
+    "quota.sub-quota.batch-update": {
+      "request": {
+        "actions": [
+          {
+            "action": "delete",
+            "quota": {
+              "nick_name": "fixture_child"
+            }
+          }
+        ],
+        "quota_nickname": "fixture"
+      },
+      "wire": [
+        "GET GetQuota /api/v1/quotas/fixture",
+        "PUT UpdateSubQuotas /api/v1/quotas/fixture/subquotas"
+      ]
+    },
+    "schedule.maxagent.create": {
+      "request": {
+        "task_name": "fixture schedule",
+        "task_content": "SELECT 1",
+        "trigger_time": "0 0 9 * * ?",
+        "status": "disable"
+      },
+      "wire": [
+        "POST CreateTimeTask /api/v1/maxagent/timeTask"
+      ]
+    },
+    "schedule.maxagent.delete": {
+      "request": {
+        "confirm_task_id": "fixture-task",
+        "task_id": "fixture-task"
+      },
+      "wire": [
+        "GET GetTimeTask /api/v1/maxagent/timeTask",
+        "DELETE DeleteTimeTask /api/v1/maxagent/timeTask"
+      ]
+    },
+    "schedule.maxagent.trigger": {
+      "request": {
+        "confirm_task_id": "fixture-task",
+        "task_id": "fixture-task"
+      },
+      "wire": [
+        "GET GetTimeTask /api/v1/maxagent/timeTask",
+        "POST TriggerTimeTask /api/v1/ai/time-tasks/trigger"
+      ]
+    },
+    "schedule.maxagent.update": {
+      "request": {
+        "task_id": "fixture-task",
+        "task_name": "fixture renamed"
+      },
+      "wire": [
+        "GET GetTimeTask /api/v1/maxagent/timeTask",
+        "PUT UpdateTimeTask /api/v1/maxagent/timeTask"
+      ]
+    }
+  }
+}

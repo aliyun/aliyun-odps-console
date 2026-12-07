@@ -61,7 +61,7 @@ def test_job_wait_counts_status_preflight_in_timeout(tmp_path, monkeypatch):
         return _fake_job_info(status="running")
 
     app.backend.get_job.side_effect = status
-    monkeypatch.setattr("maxc_cli.app.monotonic", lambda: clock[0])
+    monkeypatch.setattr("maxc_cli.workflows.jobs.monotonic", lambda: clock[0])
     envelope, events = app.job_wait("job-1", project="test_proj", timeout=1)
 
     assert envelope.status == "pending"
@@ -86,7 +86,7 @@ def test_cancelled_mcqa_query_never_fetches_results(tmp_path):
     app.backend.fetch_job_result.assert_not_called()
 
 
-@pytest.mark.parametrize("command", ["query", "job.wait"])
+@pytest.mark.parametrize("command", ["query", "run", "job.wait"])
 def test_lightweight_terminal_status_keeps_result_logview(tmp_path, command):
     app = _make_app(tmp_path)
     app.backend = MagicMock()
@@ -108,29 +108,29 @@ def test_lightweight_terminal_status_keeps_result_logview(tmp_path, command):
 
 def test_query_wait_default_is_10():
     parser = build_parser()
-    args = parser.parse_args(["query", "SELECT 1"])
+    args = parser.parse_args(["query", "run", "SELECT 1"])
     assert args.wait == 10
 
 
 def test_query_wait_flag_accepted():
     parser = build_parser()
-    args30 = parser.parse_args(["query", "--wait", "30", "SELECT 1"])
+    args30 = parser.parse_args(["query", "run", "--wait", "30", "SELECT 1"])
     assert args30.wait == 30
-    args0 = parser.parse_args(["query", "--wait", "0", "SELECT 1"])
+    args0 = parser.parse_args(["query", "run", "--wait", "0", "SELECT 1"])
     assert args0.wait == 0
 
 
 def test_query_no_longer_has_async_flag():
     parser = build_parser()
     with pytest.raises(SystemExit) as exc_info:
-        parser.parse_args(["query", "--async", "SELECT 1"])
+        parser.parse_args(["query", "run", "--async", "SELECT 1"])
     assert exc_info.value.code == 2
 
 
 def test_query_no_longer_has_timeout_flag():
     parser = build_parser()
     with pytest.raises(SystemExit) as exc_info:
-        parser.parse_args(["query", "--timeout", "60", "SELECT 1"])
+        parser.parse_args(["query", "run", "--timeout", "60", "SELECT 1"])
     assert exc_info.value.code == 2
 
 
@@ -159,9 +159,9 @@ def test_query_response_uses_current_lifecycle_and_complete_logview(tmp_path, wa
     from types import SimpleNamespace
     from urllib.parse import parse_qs, urlsplit
 
-    from maxc_cli.audit import sanitize_audit_payload
-    from maxc_cli.backend.job import JobMixin
-    from maxc_cli.backend.query import QueryMixin
+    from maxc_cli.backends.fe.job import JobMixin
+    from maxc_cli.backends.fe.query import QueryMixin
+    from maxc_cli.state.audit import sanitize_audit_payload
 
     url = (
         "http://logview.odps.aliyun.com/logview/"
@@ -335,7 +335,7 @@ def test_query_job_failure_classifies_table_not_found(tmp_path):
     assert envelope.error is not None
     assert envelope.error.code == "TABLE_NOT_FOUND"
     assert envelope.error.suggestion is not None
-    assert "maxc meta search" in envelope.error.suggestion
+    assert "maxc catalog table search" in envelope.error.suggestion
 
 
 def test_query_wait_0_submits_and_returns_pending(tmp_path):
@@ -545,7 +545,7 @@ def test_error_payload_keeps_only_safe_numeric_logview_selector() -> None:
     )
 
 
-@pytest.mark.parametrize("command", ["query", "job.wait", "job.result"])
+@pytest.mark.parametrize("command", ["query", "run", "job.wait", "job.result"])
 def test_completed_result_fetch_failure_recovers_by_reading_same_job(tmp_path, command):
     app = _make_app(tmp_path)
     done = _fake_job_info(status="success")
@@ -589,9 +589,9 @@ def test_old_mcqa_context_resumes_in_actual_session_project(tmp_path):
     assert app.backend.get_job.call_args.kwargs["project"] == "actual_project"
 
 
-@pytest.mark.parametrize("command", ["query", "job.result"])
+@pytest.mark.parametrize("command", ["query", "run", "job.result"])
 def test_result_fetch_failure_preserves_failed_cursor(tmp_path, command):
-    from maxc_cli.utils import encode_cursor
+    from maxc_cli.contracts.pagination import encode_cursor
 
     app = _make_app(tmp_path)
     session = app.cache.create_session(job_id="job-1", project="test_proj", sql="SELECT 1")

@@ -2,8 +2,8 @@
 
 import pytest
 
-from maxc_cli.helpers import classify_sql_error
-from maxc_cli.utils import sql_has_limit
+from maxc_cli.backends.fe.errors import classify_sql_error
+from maxc_cli.sql.statements import sql_has_limit
 
 pytestmark = pytest.mark.unit
 

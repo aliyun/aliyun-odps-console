@@ -18,4 +18,6 @@ For an independently authorized write, use the reviewed input, mode and target. 
 {{cli}} data download "$TABLE" --partition "$PARTITION" --columns "$COLUMNS" --limit 1000 --output "$NEW_FILE" --project "$PROJECT" --user-agent "$UA" --json
 ```
 
+If a download exposes `source_requests`, each entry identifies a Tunnel session or stream request and the UTC response observation time. Use the exact request ID, project, region and observation window for a Tunnel request lookup.
+
 An existing file is protected; do not delete it or add `--overwrite` to make a failed command pass. Obtain approval for that exact replacement or use an agreed new path. Return `data.output_path`, `rows_written`, and whether `data.truncated` or warnings indicate a partial export, not the contents of the file.

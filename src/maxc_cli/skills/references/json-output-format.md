@@ -59,6 +59,11 @@ as incomplete.
 
 Key paths: `data.result.rows`, `data.result.returned_rows`, `data.result.row_count`, `data.pagination.has_more`, `data.pagination.next_cursor`.
 
+For `SHOW CREATE`, `query` and `job result` return the unchanged DDL text in
+`data.result.raw_result` with `metadata.result_kind` set to `text`. The row
+and schema arrays are empty and there is no next page. CSV and NDJSON use a
+single control record for this response.
+
 ## Query cost / explain
 
 ```json
@@ -141,7 +146,7 @@ issuing a redundant `job result` call.
 
 SQL not proven read-only requires explicit user authorization for its exact
 statement, leading SET context, project, schema, target and effect. Submit one
-statement at a time with `--force`. The client accepts authorized operation
+statement at a time with `--allow-write` and `--force`. The client accepts authorized operation
 names and SET keys without a positive allowlist; MaxCompute checks syntax,
 parameter validity and permissions. SET keys do not change read/write classification.
 `WRITE_OPERATION_REQUIRES_FORCE` is a safety signal, not authorization; obtain

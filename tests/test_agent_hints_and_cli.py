@@ -8,7 +8,7 @@ import pytest
 
 pytestmark = pytest.mark.unit
 
-import maxc_cli.backend as backend_module
+import maxc_cli.auth.settings as backend_module
 from maxc_cli.app import MaxCApp
 from maxc_cli.cli import build_parser
 from maxc_cli.config import TableColumn, TableDefinition
@@ -18,7 +18,7 @@ from maxc_cli.models import AgentHints, Envelope, action
 
 @pytest.fixture
 def agent_session_ua():
-    from maxc_cli.odps_runtime import set_agent_user_agent
+    from maxc_cli.backends.request_context import set_agent_user_agent
 
     value = "AlibabaCloud-Agent-Skills/alibabacloud-maxcompute-cli/0123456789abcdef0123456789abcdef"
     set_agent_user_agent(value)
@@ -50,7 +50,7 @@ def test_agent_hints_render_executable_commands(agent_session_ua: str) -> 'None'
     assert payload["data"] == {"analysis": {"estimated_input_size_bytes": 0}}
     assert payload["agent_hints"]["next_actions"] == [
         f"maxc --user-agent {agent_session_ua} query explain 'SELECT 1 AS one' --json",
-        f"maxc --user-agent {agent_session_ua} query 'SELECT 1 AS one' --json",
+        f"maxc --user-agent {agent_session_ua} query run 'SELECT 1 AS one' --json",
     ]
 
 
@@ -85,9 +85,9 @@ def test_agent_hints_infer_table_query_and_pagination_commands(agent_session_ua:
         },
     }
     assert payload["agent_hints"]["next_actions"] == [
-        f"maxc --user-agent {agent_session_ua} query 'SELECT * FROM sales.orders LIMIT 20' --json",
-        f"maxc --user-agent {agent_session_ua} query 'SELECT * FROM sales.orders LIMIT 20' --cursor eyJvIjoyMH0= --json",
-        f"maxc --user-agent {agent_session_ua} meta describe sales.orders --json",
+        f"maxc --user-agent {agent_session_ua} query run 'SELECT * FROM sales.orders LIMIT 20' --json",
+        f"maxc --user-agent {agent_session_ua} query run 'SELECT * FROM sales.orders LIMIT 20' --cursor eyJvIjoyMH0= --json",
+        f"maxc --user-agent {agent_session_ua} catalog table describe sales.orders --json",
     ]
 
 
@@ -109,7 +109,7 @@ def test_agent_hints_prefer_qualified_table_name(agent_session_ua: str) -> None:
     payload = envelope.to_dict()
 
     assert payload["agent_hints"]["next_actions"] == [
-        f"maxc --user-agent {agent_session_ua} meta describe sales.orders --json",
+        f"maxc --user-agent {agent_session_ua} catalog table describe sales.orders --json",
         f"maxc --user-agent {agent_session_ua} data sample sales.orders --json",
     ]
 
@@ -160,7 +160,7 @@ class _StubQueryApp:
 
 def test_query_alias_routes_to_query_cost() -> 'None':
     parser = build_parser()
-    args = parser.parse_args(["query", "cost", "SELECT 1 AS one", "--json"])
+    args = parser.parse_args(["query","cost", "SELECT 1 AS one", "--json"])
     app = _StubQueryApp()
     stdout = StringIO()
 
@@ -172,12 +172,11 @@ def test_query_alias_routes_to_query_cost() -> 'None':
     # command_id removed in v0.1.6+
 
 
-def test_query_alias_and_mode_flag_cannot_be_combined() -> 'None':
+def test_query_rejects_retired_mode_flag() -> None:
     parser = build_parser()
-    args = parser.parse_args(["query", "cost", "SELECT 1 AS one", "--mode", "explain", "--json"])
-
-    with pytest.raises(ValidationError, match="Do not combine query subcommands"):
-        args.handler(_StubQueryApp(), args, StringIO())
+    with pytest.raises(SystemExit) as error:
+        parser.parse_args(["query", "cost", "SELECT 1 AS one", "--mode", "explain"])
+    assert error.value.code == 2
 
 
 def _write_config(tmp_path: 'Path') -> 'Path':
@@ -368,7 +367,7 @@ def test_cache_build_all_failures_returns_failure_envelope(tmp_path: 'Path') -> 
     assert status.data["status"] == "failed"
     assert status.data["progress_percent"] == 100
     assert envelope.agent_hints.actions[0].command == (
-        f"maxc cache build --project {app.config.default_project} --schema sales --json"
+        f"maxc catalog cache build --project {app.config.default_project} --schema sales --json"
     )
 
 
@@ -451,7 +450,7 @@ def test_cache_build_status_missing_is_successful_absence(tmp_path: 'Path') -> '
         "message": "No cache build record was found.",
     }
     assert envelope.agent_hints.actions[0].command == (
-        f"maxc cache build --project {project} --json"
+        f"maxc catalog cache build --project {project} --json"
     )
 
 
@@ -491,7 +490,7 @@ def test_meta_list_projects_hints_use_existing_commands(tmp_path: 'Path') -> 'No
     assert "next_actions" not in payload["agent_hints"]
     assert payload["agent_hints"]["action_ids"] == [
         "session.set",
-        "meta.list-schemas",
+        "catalog.schema.list",
     ]
     assert all(
         action["executable"] is False
@@ -504,7 +503,7 @@ def test_agent_hints_use_distribution_entry_point(monkeypatch) -> None:
 
     suggested = action("meta.describe", data={"table_name": "sales.orders"})
 
-    assert suggested.command == "aliyun maxc meta describe sales.orders --json"
+    assert suggested.command == "aliyun maxc catalog table describe sales.orders --json"
 
 
 def test_agent_hints_reject_unsafe_entry_point(monkeypatch) -> None:
@@ -516,7 +515,7 @@ def test_agent_hints_reject_unsafe_entry_point(monkeypatch) -> None:
 
 
 def test_agent_hints_detect_aliyun_managed_binary_without_launcher_env(monkeypatch) -> None:
-    import maxc_cli.utils as utils
+    import maxc_cli.runtime.invocation as utils
 
     monkeypatch.delenv("MAXC_CLI_NAME", raising=False)
     monkeypatch.setattr(utils.sys, "executable", "/Users/example/.aliyun/maxc/maxc")
@@ -634,7 +633,7 @@ def test_required_argument_actions_are_complete_or_non_executable() -> None:
         },
     )
     clear = action(
-        "cache.clear",
+        "meta.cache.clear",
         metadata={"project": "analytics", "schema": "sales"},
     )
 
@@ -651,7 +650,7 @@ def test_required_argument_actions_are_complete_or_non_executable() -> None:
     )
     assert upload.executable is True
     assert clear.command == (
-        "maxc cache clear --project analytics --schema sales --force --json"
+        "maxc catalog cache clear --project analytics --schema sales --force --json"
     )
     assert clear.executable is True
 
@@ -673,7 +672,7 @@ def test_partition_context_never_suggests_unfiltered_query() -> None:
         },
     )
 
-    assert query_action.command == "maxc query <sql> --json"
+    assert query_action.command == "maxc query run <sql> --json"
     assert query_action.executable is False
     assert sample_action.command == (
         "maxc data sample sales.orders --partition ds=20260509 --json"
@@ -698,13 +697,13 @@ def test_table_and_query_actions_preserve_project_and_schema_context() -> None:
     )
 
     assert describe.command == (
-        "maxc meta describe sales.orders --project other_project --schema sales --json"
+        "maxc catalog table describe sales.orders --project other_project --schema sales --json"
     )
     assert search.command == (
-        "maxc meta search orders --project other_project --schema sales --json"
+        "maxc catalog table search orders --project other_project --schema sales --json"
     )
     assert query_action.command == (
-        "maxc query 'SELECT * FROM sales.orders LIMIT 20' --project other_project --json"
+        "maxc query run 'SELECT * FROM sales.orders LIMIT 20' --project other_project --json"
     )
 
 
@@ -744,7 +743,7 @@ class _StubCacheBuildApp:
                 }
             )
         return Envelope(
-            command="cache.build",
+            command="meta.cache.build",
             status="success",
             data={"action": "build", "mode": "sync", "scope": "project"},
             metadata={"project": project or "demo_project"},
@@ -753,7 +752,7 @@ class _StubCacheBuildApp:
 
 def test_cache_build_json_handler_emits_single_envelope() -> 'None':
     parser = build_parser()
-    args = parser.parse_args(["cache", "build", "--json"])
+    args = parser.parse_args(["catalog", "cache", "build", "--json"])
     args.stderr = StringIO()
     app = _StubCacheBuildApp()
     stdout = StringIO()
@@ -762,7 +761,7 @@ def test_cache_build_json_handler_emits_single_envelope() -> 'None':
 
     assert app.calls == [(None, None, False, True)]
     payload = json.loads(stdout.getvalue())
-    assert payload["command"] == "cache build"
+    assert payload["command"] == "catalog cache build"
     # command_id removed in v0.1.6+
     assert payload["status"] == "success"
     stderr_text = args.stderr.getvalue()
@@ -773,7 +772,7 @@ def test_cache_build_json_handler_emits_single_envelope() -> 'None':
 
 def test_cache_build_human_handler_uses_app_implementation() -> 'None':
     parser = build_parser()
-    args = parser.parse_args(["cache", "build"])
+    args = parser.parse_args(["catalog", "cache", "build"])
     app = _StubCacheBuildApp()
     stdout = StringIO()
 
@@ -788,7 +787,7 @@ def test_cache_build_human_handler_uses_app_implementation() -> 'None':
 
 def test_cache_build_async_cli_alias_returns_final_json_envelope() -> 'None':
     parser = build_parser()
-    args = parser.parse_args(["cache", "build", "--async"])
+    args = parser.parse_args(["catalog", "cache", "build", "--async"])
     args.stderr = StringIO()
     app = _StubCacheBuildApp()
     stdout = StringIO()

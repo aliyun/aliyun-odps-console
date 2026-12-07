@@ -16,10 +16,8 @@ from pathlib import Path
 
 import pytest
 
-from maxc_cli import enterprise_tls, oauth
-from maxc_cli.config import AuthConfig, OAuthAuthConfig
-from maxc_cli.exceptions import ValidationError
-from maxc_cli.oauth import (
+from maxc_cli.auth import oauth
+from maxc_cli.auth.oauth import (
     OAuthError,
     build_auth_url,
     detect_port,
@@ -31,6 +29,9 @@ from maxc_cli.oauth import (
     start_oauth_flow,
     sts_cache_valid,
 )
+from maxc_cli.backends import enterprise_tls
+from maxc_cli.config import AuthConfig, OAuthAuthConfig
+from maxc_cli.exceptions import ValidationError
 
 # --- PKCE --------------------------------------------------------------------
 
@@ -259,7 +260,7 @@ def test_exchange_sts_accepts_official_cli_case_insensitive_fields(
 def test_oauth_http_requests_include_agent_observability_user_agent(
     fake_oauth: _FakeOAuthServer,
 ) -> None:
-    from maxc_cli.odps_runtime import set_agent_user_agent
+    from maxc_cli.backends.request_context import set_agent_user_agent
 
     skill_ua = (
         "AlibabaCloud-Agent-Skills/alibabacloud-maxcompute-cli/"
@@ -535,7 +536,7 @@ def test_oauth_refresh_and_logout_are_serialized_without_credential_resurrection
 
 
 def test_oauth_persist_path_uses_highest_precedence_token_owner(tmp_path: Path) -> None:
-    from maxc_cli.auth_providers import _oauth_persist_path
+    from maxc_cli.auth.providers import _oauth_persist_path
     from maxc_cli.config import load_config
 
     global_config = tmp_path / "global.yaml"
@@ -557,7 +558,7 @@ def test_oauth_persist_path_uses_highest_precedence_token_owner(tmp_path: Path) 
 def test_oauth_persist_path_does_not_write_project_override_instead_of_token_owner(
     tmp_path: Path,
 ) -> None:
-    from maxc_cli.auth_providers import _oauth_persist_path
+    from maxc_cli.auth.providers import _oauth_persist_path
     from maxc_cli.config import load_config
 
     global_config = tmp_path / "global.yaml"
@@ -600,7 +601,7 @@ def test_auth_config_oauth_round_trip() -> None:
 # --- Provider inference & CLI parsing -----------------------------------------------------------
 
 def test_infer_auth_provider_prefers_oauth_over_cached_sts(tmp_path: Path) -> None:
-    from maxc_cli.auth_providers import infer_auth_provider, resolve_odps_settings
+    from maxc_cli.auth.providers import infer_auth_provider, resolve_odps_settings
     from tests.test_job_improvements import make_app
 
     app = make_app(tmp_path)
@@ -730,9 +731,9 @@ def test_oauth_project_selection_resumes_without_reauthorizing_and_preserves_fla
 ) -> None:
     import yaml
 
-    from maxc_cli import catalog_bootstrap as cb
     from maxc_cli.app import MaxCApp
-    from maxc_cli.odps_runtime import set_agent_user_agent
+    from maxc_cli.auth import catalog_bootstrap as cb
+    from maxc_cli.backends.request_context import set_agent_user_agent
 
     config_path = tmp_path / "custom config.yaml"
     config_path.write_text("default_format: json\n", encoding="utf-8")
@@ -894,7 +895,7 @@ def test_auto_oauth_pending_is_terminal_and_does_not_run_original_command(
     monkeypatch.setattr(MaxCApp, "meta_list_projects", should_not_run)
     monkeypatch.setattr("sys.stdin", _TTY())
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    from maxc_cli.helpers import ODPS_ENV_ALIASES
+    from maxc_cli.auth.settings import ODPS_ENV_ALIASES
     for aliases in ODPS_ENV_ALIASES.values():
         for alias in aliases:
             monkeypatch.delenv(alias, raising=False)
@@ -902,7 +903,7 @@ def test_auto_oauth_pending_is_terminal_and_does_not_run_original_command(
     stderr = io.StringIO()
 
     code = run(
-        ["meta", "list-projects", "--json"],
+        ["project", "list", "--json"],
         cwd=tmp_path,
         stdout=stdout,
         stderr=stderr,

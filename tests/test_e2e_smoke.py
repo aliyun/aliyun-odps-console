@@ -11,7 +11,7 @@ from maxc_cli.cli import run
 
 
 def clear_odps_env(monkeypatch) -> None:
-    import maxc_cli.backend as backend_module
+    import maxc_cli.auth.settings as backend_module
     for aliases in backend_module.ODPS_ENV_ALIASES.values():
         for alias in aliases:
             monkeypatch.delenv(alias, raising=False)
@@ -91,9 +91,9 @@ def test_e2e_bootstrap_session_query(tmp_path: Path, monkeypatch) -> None:
     assert project_info["value"] == "other_project"
     assert schema_info["value"] == "my_schema"
 
-    # 5. session unset — revert
-    code, payload, _ = run_cmd(tmp_path, config_path, ["session", "unset", "--json"])
-    assert code == 0, f"session unset failed: {payload}"
+    # 5. session reset — revert
+    code, payload, _ = run_cmd(tmp_path, config_path, ["session", "reset", "--json"])
+    assert code == 0, f"session reset failed: {payload}"
 
     # 6. session show — should be back to config defaults
     code, payload, _ = run_cmd(tmp_path, config_path, ["session", "show", "--json"])
@@ -108,5 +108,5 @@ def test_e2e_bootstrap_session_query(tmp_path: Path, monkeypatch) -> None:
     assert payload["data"]["context"]["project"] == "smoke_project"
 
     # 8. cache status — should work even without built cache
-    code, payload, _ = run_cmd(tmp_path, config_path, ["cache", "status", "--json"])
+    code, payload, _ = run_cmd(tmp_path, config_path, ["catalog", "cache", "status", "--json"])
     assert code == 0, f"cache status failed: {payload}"

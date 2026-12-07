@@ -9,7 +9,7 @@ import urllib.request
 
 import pytest
 
-from maxc_cli import enterprise_tls
+from maxc_cli.backends import enterprise_tls
 
 pytestmark = pytest.mark.unit
 

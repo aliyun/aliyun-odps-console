@@ -3,5 +3,8 @@
 # (which requires Rust to build on manylinux2014 and is not used by maxc-cli).
 PyYAML>=5.4
 requests>=2.4.0
+alibabacloud-tea-openapi>=0.4.8,<0.5
+jsonschema>=4.18,<5
+tzdata>=2025.2
 pyinstaller
 pytest

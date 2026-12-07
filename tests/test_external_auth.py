@@ -16,7 +16,7 @@ import pytest
 
 pytestmark = pytest.mark.unit
 
-from maxc_cli.auth_providers import (
+from maxc_cli.auth.providers import (
     ExternalCredentialProvider,
     SimpleTempCredential,
     build_external_account,
@@ -24,16 +24,16 @@ from maxc_cli.auth_providers import (
     list_ncs_accounts,
     resolve_auth_connection,
 )
-from maxc_cli.cache import LocalCache
 from maxc_cli.config import AuthConfig, ExternalAuthConfig, MaxCConfig
 from maxc_cli.exceptions import ValidationError
+from maxc_cli.state.cache import LocalCache
 
 
 def test_external_account_survives_nested_request_options(tmp_path):
     from odps import options
     from odps.accounts import CredentialProviderAccount
 
-    from maxc_cli.backend.odps import _request_options
+    from maxc_cli.bootstrap import _request_options
 
     cache = _make_cache(tmp_path)
     provider = ExternalCredentialProvider(command="unused-helper", cache=cache)
@@ -59,14 +59,14 @@ def test_list_ncs_accounts_uses_fixed_argv_without_a_shell(monkeypatch) -> None:
         stdout = "alice employee Alice\n"
         stderr = ""
 
-    monkeypatch.setattr("maxc_cli.auth_providers.shutil.which", lambda _name: "/opt/ncs")
+    monkeypatch.setattr("maxc_cli.auth.providers.shutil.which", lambda _name: "/opt/ncs")
 
     def _run(command, **kwargs):
         captured["command"] = command
         captured["kwargs"] = kwargs
         return _Result()
 
-    monkeypatch.setattr("maxc_cli.auth_providers.subprocess.run", _run)
+    monkeypatch.setattr("maxc_cli.auth.providers.subprocess.run", _run)
 
     payload = list_ncs_accounts("user")
 
@@ -681,7 +681,7 @@ class TestNcsToExternalMigration:
     def test_resolve_odps_settings_converts_ncs_to_external(self):
         """resolve_odps_settings transparently converts ``provider: ncs``
         to ``provider: external`` and moves the process_command."""
-        from maxc_cli.helpers import resolve_odps_settings
+        from maxc_cli.auth.settings import resolve_odps_settings
 
         config = self._make_ncs_config()
         settings, _, _ = resolve_odps_settings(config)
@@ -691,7 +691,7 @@ class TestNcsToExternalMigration:
     def test_resolve_odps_settings_ncs_derives_command_from_account_type(self):
         """When ncs config has account_type + identifier but no explicit
         process_command, the command is derived automatically."""
-        from maxc_cli.helpers import resolve_odps_settings
+        from maxc_cli.auth.settings import resolve_odps_settings
 
         config = self._make_ncs_config(process_command=None)
         settings, _, _ = resolve_odps_settings(config)
@@ -701,7 +701,7 @@ class TestNcsToExternalMigration:
 
     def test_resolve_odps_settings_ncs_app_type_derives_command(self):
         """NCS app account type is also auto-derived."""
-        from maxc_cli.helpers import resolve_odps_settings
+        from maxc_cli.auth.settings import resolve_odps_settings
 
         config = self._make_ncs_config(
             account_type="app",
@@ -754,7 +754,7 @@ class TestGetCredentialsAliasAndExceptionLogging:
         bare ``except`` in CredentialProviderAccount._refresh_credential."""
         cmd = _exit_cmd(42)
         p = ExternalCredentialProvider(command=cmd, timeout=10)
-        with caplog.at_level(logging.WARNING, logger="maxc_cli.auth_providers"):
+        with caplog.at_level(logging.WARNING, logger="maxc_cli.auth.providers"):
             with pytest.raises(ValidationError, match="exited with code 42"):
                 p.get_credential()
         assert any("get_credential() failed" in rec.message for rec in caplog.records)
@@ -791,7 +791,7 @@ class TestAuthSeemsConfiguredExternal:
 
     @staticmethod
     def _clear_odps_env(monkeypatch):
-        import maxc_cli.backend as backend_module
+        import maxc_cli.auth.settings as backend_module
         for aliases in backend_module.ODPS_ENV_ALIASES.values():
             for alias in aliases:
                 monkeypatch.delenv(alias, raising=False)
@@ -870,7 +870,7 @@ class TestAuthLoginExternalAppMethod:
 
     @staticmethod
     def _clear_odps_env(monkeypatch):
-        import maxc_cli.backend as backend_module
+        import maxc_cli.auth.settings as backend_module
         for aliases in backend_module.ODPS_ENV_ALIASES.values():
             for alias in aliases:
                 monkeypatch.delenv(alias, raising=False)
@@ -912,7 +912,6 @@ class TestAuthLoginExternalAppMethod:
     def test_external_login_validation_uses_resolved_auth_client(self, tmp_path, monkeypatch):
         import yaml
 
-        import maxc_cli.app as app_module
         from maxc_cli.app import MaxCApp
 
         self._clear_odps_env(monkeypatch)
@@ -939,8 +938,7 @@ class TestAuthLoginExternalAppMethod:
                 return _FakeClient()
 
         monkeypatch.setattr(
-            app_module,
-            "resolve_auth_connection",
+            "maxc_cli.workflows.authentication.resolve_auth_connection",
             lambda *a, **kw: _FakeResolvedAuth(),
         )
 
@@ -966,7 +964,6 @@ class TestAuthLoginExternalAppMethod:
     def test_external_login_remote_probe_failure_is_not_verified(self, tmp_path, monkeypatch):
         import yaml
 
-        import maxc_cli.app as app_module
         from maxc_cli.app import MaxCApp
 
         self._clear_odps_env(monkeypatch)
@@ -989,8 +986,7 @@ class TestAuthLoginExternalAppMethod:
                 return _RejectedClient()
 
         monkeypatch.setattr(
-            app_module,
-            "resolve_auth_connection",
+            "maxc_cli.workflows.authentication.resolve_auth_connection",
             lambda *args, **kwargs: _FakeResolvedAuth(),
         )
         config_path = tmp_path / "config.yaml"
@@ -1076,7 +1072,7 @@ class TestAuthLoginExternalAppMethod:
 
 
 def test_external_command_failure_omits_command_and_stderr(monkeypatch):
-    from maxc_cli.auth_providers import ExternalCredentialProvider
+    from maxc_cli.auth.providers import ExternalCredentialProvider
 
     class _Result:
         returncode = 9

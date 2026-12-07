@@ -11,8 +11,8 @@ import pytest
 
 pytestmark = pytest.mark.unit
 
-from maxc_cli.backend.catalog import _CATALOG_EP_KEY, _TENANT_ID_KEY, CatalogMixin
-from maxc_cli.cache import LocalCache
+from maxc_cli.backends.catalog.search import _CATALOG_EP_KEY, _TENANT_ID_KEY, CatalogMixin
+from maxc_cli.state.cache import LocalCache
 
 # ============================================================
 # Helpers

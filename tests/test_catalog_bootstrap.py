@@ -5,7 +5,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from requests import Request
 
-from maxc_cli.catalog_bootstrap import (
+from maxc_cli.auth.catalog_bootstrap import (
     NoProjectsError,
     ProjectInfo,
     build_bootstrap_odps,
@@ -126,7 +126,7 @@ def test_build_bootstrap_odps_passes_no_project(monkeypatch):
             captured.update(kw)
             self.catalog_endpoint = "catalogapi.example.com"
 
-    monkeypatch.setattr("maxc_cli.catalog_bootstrap.ODPS", _FakeODPS)
+    monkeypatch.setattr("maxc_cli.auth.catalog_bootstrap.ODPS", _FakeODPS)
 
     build_bootstrap_odps(
         access_id="AK", secret_access_key="SK",
@@ -157,7 +157,7 @@ def test_build_bootstrap_odps_uses_sts_account_when_security_token_set(monkeypat
     fake_accounts.CloudAccount = type("CloudAccount", (), {})
     fake_accounts.StsAccount = _FakeStsAccount
     monkeypatch.setitem(sys.modules, "odps.accounts", fake_accounts)
-    monkeypatch.setattr("maxc_cli.catalog_bootstrap.ODPS", _FakeODPS)
+    monkeypatch.setattr("maxc_cli.auth.catalog_bootstrap.ODPS", _FakeODPS)
 
     build_bootstrap_odps(
         access_id="AK", secret_access_key="SK",

@@ -140,7 +140,7 @@ def test_local_sql_rejection_schema_enrichment_does_not_create_cache(
     stdout = StringIO()
 
     code = run(
-        ["--config", str(config_path), "query", "DROP TABLE t", "--json"],
+        ["--config", str(config_path), "query", "run", "DROP TABLE t", "--json"],
         cwd=tmp_path,
         stdout=stdout,
         stderr=StringIO(),
@@ -489,7 +489,7 @@ def test_successful_cancel_is_a_successful_command_and_cli_exit_zero(
     monkeypatch.setattr(cli_module, "MaxCApp", lambda **_kwargs: app)
     stdout = StringIO()
     code = run(
-        ["job", "cancel", job_id, "--json"],
+        ["job", "cancel", job_id, "--allow-write", "--json"],
         cwd=tmp_path,
         stdout=stdout,
         stderr=StringIO(),
@@ -570,7 +570,7 @@ def test_permission_denied_hints_do_not_invent_an_environment_project() -> None:
     hints = _build_permission_denied_hints(app)
     payload = hints.to_dict()
 
-    assert payload["action_ids"] == ["auth.whoami", "auth.can-i"]
+    assert payload["action_ids"] == ["auth.whoami", "permission.can-i"]
     assert "next_actions" not in payload
     assert all(
         "customer_project_dev" not in action_payload["command"]
@@ -708,7 +708,7 @@ def test_job_wait_stream_emits_ndjson_when_initial_lookup_raises(
         ("status", []),
         ("wait", []),
         ("result", []),
-        ("cancel", []),
+        ("cancel", ["--allow-write"]),
         ("diagnose", []),
     ],
 )
@@ -874,3 +874,55 @@ def test_safety_receipt_never_claims_unapproved_sql_is_read_only(sql: str) -> No
     receipt = build_safety_block(sql=sql)
     assert receipt["policy_decision"] == "blocked"
     assert receipt["reason"] == "WRITE_OPERATION_REQUIRES_FORCE"
+
+
+@pytest.mark.parametrize("setting, expected", [(None, ["mobile_buyer"]), (True, "***"), (False, ["mobile_buyer"])])
+def test_result_masking_is_opt_in_across_query_job_and_sample(
+    tmp_path: Path, setting: bool | None, expected,
+) -> None:
+    config = tmp_path / "masking.yaml"
+    config.write_text(
+        "default_project: test_project\nstate_dir: ./state\ncache_dir: ./cache\n"
+        + ("" if setting is None else f"masking:\n  enabled: {str(setting).lower()}\n"),
+        encoding="utf-8",
+    )
+    app = MaxCApp(cwd=tmp_path, config_path=config, load_backend=False)
+    rows = [{"mobile_tags": ["mobile_buyer"]}]
+    schema = [{"name": "mobile_tags", "type": "array<string>"}]
+    result = QueryResult(
+        rows=deepcopy(rows), schema=schema, total_rows=1, returned_rows=1,
+        has_more=False, next_cursor=None, elapsed_ms=1, bytes_scanned=0,
+        project="test_project", sql_executed="SELECT mobile_tags FROM customers",
+        tables_used=["customers"],
+    )
+    query = app._build_query_envelope(command="query", result=result, dry_run=False)
+    assert query.data["rows"][0]["mobile_tags"] == expected
+    assert bool(query.agent_hints.warnings) is bool(setting)
+
+    job = app._ensure_job_store().create_job(
+        sql=result.sql_executed, project="test_project",
+        result={"data": {"rows": deepcopy(rows), "schema": schema, "total_rows": 1},
+                "metadata": {"project": "test_project"}, "agent_hints": {"warnings": []}},
+    )
+    app.jobs.update_job(job["job_id"], status="success")
+    job_result = app.job_result(job["job_id"])
+    assert job_result.data["rows"][0]["mobile_tags"] == expected
+    assert bool(job_result.agent_hints.warnings) is bool(setting)
+
+    class SampleBackend:
+        def sample_table(self, *_args, **_kwargs):
+            table = TableDefinition(name="customers", description="", columns=[
+                TableColumn("mobile_tags", "array<string>"),
+            ])
+            return table, deepcopy(rows), {
+                "schema": schema, "applied_partition": None,
+                "selected_columns": ["mobile_tags"], "warnings": [],
+            }
+
+    app.backend = SampleBackend()
+    sample = app.data_sample("customers")
+    assert sample.data["rows"][0]["mobile_tags"] == expected
+    assert bool(sample.agent_hints.warnings) is bool(setting)
+    profile = app.data_profile("customers")
+    assert profile.data["columns"][0]["sample_values"][0] == expected
+    assert bool(profile.agent_hints.warnings) is bool(setting)

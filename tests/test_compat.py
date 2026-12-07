@@ -5,7 +5,7 @@ import pytest
 pytestmark = pytest.mark.unit
 
 from maxc_cli.cli import build_parser
-from maxc_cli.helpers import parse_time_value
+from maxc_cli.contracts.values import parse_time_value
 
 
 def test_build_parser_allows_bare_invocation() -> 'None':

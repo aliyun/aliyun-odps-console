@@ -9,8 +9,8 @@ import pytest
 from odps.accounts import AliyunAccount, StsAccount
 from odps.rest import RestClient
 
-from maxc_cli.backend.semantic import SemanticMixin
-from maxc_cli.semantic import SemanticError
+from maxc_cli.backends.catalog.semantic import SemanticMixin
+from maxc_cli.contracts.semantic import SemanticError
 
 pytestmark = pytest.mark.unit
 

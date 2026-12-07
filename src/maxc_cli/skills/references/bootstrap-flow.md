@@ -4,7 +4,7 @@
 
 Append the session User-Agent declared in SKILL.md to each `{{cli}}` command
 that calls a cloud API: `--user-agent "$UA"`. Local help, `agent context`,
-`agent manifest`, `session show`, and `cache status` may omit it.
+`agent manifest`, `session show`, and `catalog cache status` may omit it.
 
 Keep installation, local configuration, and live verification as separate
 gates:

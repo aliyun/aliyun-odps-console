@@ -5,23 +5,10 @@
 
 ## Architecture
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│  maxc-cli (CLI Layer)                                       │
-│  cli.py (argparse) → app.py (MaxCApp) → models.py (Envelope)│
-└──────────────────────┬──────────────────────────────────────┘
-                       │
-┌──────────────────────▼──────────────────────────────────────┐
-│  backend/ (ODPS Adapter Layer)                               │
-│  OdpsBackend = QueryMixin + JobMixin                         │
-│              + MetaMixin + DataMixin + AuthMixin              │
-└──────────────────────┬──────────────────────────────────────┘
-                       │
-┌──────────────────────▼──────────────────────────────────────┐
-│  pyodps SDK (Official ODPS Python SDK)                       │
-│  Odps / ODPSEntry / Instance / Table / SQLCost               │
-└─────────────────────────────────────────────────────────────┘
-```
+PyODPS integrations live in `src/maxc_cli/backends/fe/`, `backends/tunnel/`
+and `backends/catalog/`. `bootstrap.py` assembles a connection and its
+workflows. See the [development architecture](ARCHITECTURE.md) for command
+registration, routing ownership and the signed OpenAPI and MCP adapters.
 
 ## API Mapping Table
 
@@ -60,9 +47,9 @@
 | `meta list-schemas` | `project.schemas` | ✅ Full | |
 | `meta list-functions` | `odps.list_functions()` | ✅ Bounded | Live offset pages; no per-function reload; missing collection fields remain null |
 | `meta describe-function` | `odps.get_function().reload()` | ✅ Registration | Preserves raw resource references; no resource downloads, signature or runtime inference |
-| `meta semantic set` | Local SQLite only | ✅ Local | Not synced to ODPS server |
-| `meta semantic get` | Local SQLite only | ✅ Local | |
-| `meta semantic list-missing` | Local SQLite + `project.tables` cross-reference | ✅ Local | |
+| `semantic annotation set` | Local SQLite only | ✅ Local | Not synced to ODPS server |
+| `semantic annotation get` | Local SQLite only | ✅ Local | |
+| `semantic annotation list-missing` | Local SQLite + `project.tables` cross-reference | ✅ Local | |
 
 ### Data Commands
 
@@ -86,10 +73,10 @@
 
 | maxc Command | Storage | Status | Limitations |
 |---|---|---|---|
-| `cache build` | SQLite (`~/.maxc/cache/cache.db`) | ✅ Full | Multi-threaded table schema crawling |
-| `cache build-status` | SQLite | ✅ Full | |
-| `cache status` | SQLite | ✅ Full | |
-| `cache clear` | SQLite | ✅ Full | |
+| `meta cache build` | SQLite (`~/.maxc/cache/cache.db`) | ✅ Full | Multi-threaded table schema crawling |
+| `meta cache status --build-id` | SQLite | ✅ Full | |
+| `meta cache status` | SQLite | ✅ Full | |
+| `meta cache clear` | SQLite | ✅ Full | |
 
 ## Known Limitations
 

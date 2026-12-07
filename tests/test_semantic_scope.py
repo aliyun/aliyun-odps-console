@@ -176,7 +176,7 @@ def test_semantic_clear_is_scoped_and_bulk_requires_force(tmp_path: Path) -> Non
     code, failure = _run_json(
         tmp_path,
         config_path,
-        ["meta", "semantic", "clear", "--all", "--project", "demo_project", "--json"],
+        ["semantic", "annotation", "clear", "--all", "--project", "demo_project", "--allow-write", "--json"],
     )
     assert code == 1
     assert failure["status"] == "failure"
@@ -188,11 +188,10 @@ def test_semantic_clear_is_scoped_and_bulk_requires_force(tmp_path: Path) -> Non
         tmp_path,
         config_path,
         [
-            "meta",
-            "semantic",
-            "clear",
+            "semantic", "annotation", "clear",
             "--all",
             "--force",
+            "--allow-write",
             "--project",
             "demo_project",
             "--schema",
@@ -215,9 +214,8 @@ def test_semantic_cli_set_get_respects_explicit_scope(tmp_path: Path) -> None:
         tmp_path,
         config_path,
         [
-            "meta",
-            "semantic",
-            "set",
+            "semantic", "annotation", "set",
+            "--allow-write",
             "orders",
             "--project",
             "demo_project",
@@ -235,9 +233,7 @@ def test_semantic_cli_set_get_respects_explicit_scope(tmp_path: Path) -> None:
         tmp_path,
         config_path,
         [
-            "meta",
-            "semantic",
-            "get",
+            "semantic", "annotation", "get",
             "sales.orders",
             "--project",
             "demo_project",

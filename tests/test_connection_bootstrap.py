@@ -6,10 +6,10 @@ from io import StringIO
 import pytest
 import yaml
 
-from maxc_cli import catalog_bootstrap as cb
+from maxc_cli.auth import catalog_bootstrap as cb
+from maxc_cli.auth.settings import resolve_odps_settings
 from maxc_cli.cli import run
 from maxc_cli.config import AuthConfig, load_config
-from maxc_cli.helpers import resolve_odps_settings
 from tests.test_cli_mock import FakeODPS, _StubBackend, clear_odps_env, isolate_home
 
 pytestmark = pytest.mark.unit
@@ -29,7 +29,7 @@ def profile(monkeypatch, tmp_path):
     monkeypatch.setattr(cb, "list_all_projects", lambda _: [
         cb.ProjectInfo("chosen_project", "cn-shanghai", "owner", True, ""),
     ])
-    monkeypatch.setattr("maxc_cli.oauth.start_oauth_flow", lambda **kw: pytest.fail("second OAuth login"))
+    monkeypatch.setattr("maxc_cli.auth.oauth.start_oauth_flow", lambda **kw: pytest.fail("second OAuth login"))
     return tmp_path / "selected config.yaml"
 
 
@@ -43,7 +43,7 @@ def test_query_json_returns_connection_action_even_with_tty(profile, monkeypatch
     profile.write_text("auth: {}\n")
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
     monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("JSON must not prompt"))
-    code, out, err = invoke(profile, ["query", "SELECT 1", "--json"])
+    code, out, err = invoke(profile, ["query", "run", "SELECT 1", "--json"])
     payload = json.loads(out)
     assert code == 1
     assert payload["error"]["context"]["missing_fields"] == ["project"]
@@ -63,12 +63,13 @@ def test_query_json_returns_connection_action_even_with_tty(profile, monkeypatch
 
 def test_write_retry_template_retains_confirmation_and_sql(profile):
     profile.write_text("auth: {}\n")
-    code, out, _ = invoke(profile, ["query", "DROP TABLE target", "--force", "--json"])
+    code, out, _ = invoke(profile, ["query", "run", "DROP TABLE target", "--force", "--allow-write", "--json"])
     assert code == 1
     retry = json.loads(out)["agent_hints"]["actions"][0]
     assert retry["executable"] is False
     assert retry["effect"] == "remote_write" and retry["confirmation_required"] is True
     assert "'DROP TABLE target'" in retry["command"] and "--force" in retry["command"]
+    assert "--allow-write" in retry["command"]
 
 
 def test_json_project_actions_round_trip_without_saving_credentials(profile, monkeypatch):
@@ -96,7 +97,7 @@ def test_missing_project_never_prompts_or_lists_projects(profile, monkeypatch, j
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
     monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("data command must not prompt"))
     monkeypatch.setattr(cb, "list_all_projects", lambda _: pytest.fail("data command must not open picker"))
-    argv = ["query", "SELECT 1"] + (["--json"] if json_mode else [])
+    argv = ["query", "run", "SELECT 1"] + (["--json"] if json_mode else [])
     code, out, err = invoke(profile, argv)
     assert code == 1
     assert "--project <project>" in out + err
@@ -105,7 +106,7 @@ def test_missing_project_never_prompts_or_lists_projects(profile, monkeypatch, j
 
 @pytest.mark.parametrize("provider", [None, "sts_token", "oauth"])
 def test_query_project_flag_is_applied_before_backend_validation(profile, monkeypatch, provider):
-    from maxc_cli.auth_providers import resolve_auth_connection
+    from maxc_cli.auth.providers import resolve_auth_connection
     if provider == "oauth":
         from tests.test_oauth import _oauth_auth
         original = _oauth_auth(project=None, endpoint=cb.region_to_endpoint("cn-hangzhou")).to_mapping()
@@ -128,7 +129,7 @@ def test_query_project_flag_is_applied_before_backend_validation(profile, monkey
             assert connection.endpoint == cb.region_to_endpoint("cn-hangzhou")
             assert config.default_project == "command_project"
     monkeypatch.setattr(app_module, "OdpsBackend", RoutedQueryBackend)
-    code, out, err = invoke(profile, ["query", "SELECT 1", "--project", "command_project", "--json"])
+    code, out, err = invoke(profile, ["query", "run", "SELECT 1", "--project", "command_project", "--json"])
     assert code == 0, out + err
     assert yaml.safe_load(profile.read_text())["auth"] == original
 
@@ -198,7 +199,7 @@ def test_missing_both_fields_non_tty_does_not_prompt(profile, monkeypatch):
     monkeypatch.delenv("MAXCOMPUTE_REGION")
     monkeypatch.setattr("sys.stdin.isatty", lambda: False)
     monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("non-TTY must not prompt"))
-    code, out, err = invoke(profile, ["query", "SELECT 1", "--json"])
+    code, out, err = invoke(profile, ["query", "run", "SELECT 1", "--json"])
     assert code == 1
     payload = json.loads(out)
     assert payload["error"]["context"]["missing_fields"] == ["project", "endpoint"]
@@ -230,7 +231,7 @@ def test_mcqa_v1_submission_and_resume_use_the_effective_project(tmp_path, monke
     from odps.models import Instance
     from odps.models.session import InSessionInstance, SessionInstance
 
-    from maxc_cli.backend.odps import OdpsBackend
+    from maxc_cli.bootstrap import OdpsBackend
     from tests.test_cli_mock import _ExecutionSettings
 
     clear_odps_env(monkeypatch)
@@ -285,7 +286,7 @@ def test_mcqa_resume_preserves_session_reconstruction_error(tmp_path, monkeypatc
     from odps.errors import NoPermission
     from odps.models.session import SessionInstance
 
-    from maxc_cli.backend.odps import OdpsBackend
+    from maxc_cli.bootstrap import OdpsBackend
     from maxc_cli.exceptions import MaxCError
 
     clear_odps_env(monkeypatch)
@@ -320,7 +321,7 @@ def mcqa_status_backend(tmp_path, monkeypatch):
     from odps.models import Instance
     from odps.models.session import InSessionInstance
 
-    from maxc_cli.backend.odps import OdpsBackend
+    from maxc_cli.bootstrap import OdpsBackend
 
     clear_odps_env(monkeypatch)
     isolate_home(monkeypatch, tmp_path)
@@ -443,8 +444,8 @@ def test_wait_budget_includes_session_reconstruction(mcqa_status_backend, monkey
         return get_instance(*args, **kwargs)
 
     monkeypatch.setattr(backend, "_get_instance", reconstruct)
-    monkeypatch.setattr("maxc_cli.backend.job.monotonic", lambda: clock[0])
-    monkeypatch.setattr("maxc_cli.backend.job.sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    monkeypatch.setattr("maxc_cli.backends.fe.job.monotonic", lambda: clock[0])
+    monkeypatch.setattr("maxc_cli.backends.fe.job.sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
     with pytest.raises(JobTimeoutError):
         backend.wait_job("session-id", project="project", timeout=1, poll_interval=1,
                          session_context=context)
@@ -498,7 +499,7 @@ def test_real_aliyun_wrapper_passes_profile_region_and_endpoint_alias(tmp_path, 
     empty_target.write_text("auth: {}\n")
     missing = subprocess.run([
         aliyun, "--config-path", str(profile_config), "--profile", "Fixture", "maxc",
-        "query", "SELECT 1", "--config", str(empty_target), "--json",
+        "query", "run", "SELECT 1", "--config", str(empty_target), "--json",
     ], capture_output=True, text=True, env=os.environ.copy(), timeout=20)
     # Alibaba Cloud CLI 3.4.11 swallows a child validation exit code; the
     # Envelope must remain authoritative for failure detection.

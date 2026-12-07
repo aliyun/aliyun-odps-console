@@ -14,16 +14,18 @@ Pins:
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 from datetime import date, datetime
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
 pytestmark = pytest.mark.unit
 
-from maxc_cli.backend.data import _serialize_value
+from maxc_cli.backends.tunnel.data import _serialize_value
 from maxc_cli.config import TableColumn, TableDefinition
 from maxc_cli.exceptions import (
     BackendConnectionError,
@@ -136,7 +138,7 @@ class _UploadHarness:
         self._definition = definition
         self._tunnel = tunnel
         self.project = "test_project"
-        from maxc_cli.backend.data import DataMixin
+        from maxc_cli.backends.tunnel.data import DataMixin
         self._upload = DataMixin.upload_table.__get__(self, _UploadHarness)
 
     def describe_table(self, *args, **kwargs) -> TableDefinition:
@@ -147,6 +149,64 @@ class _UploadHarness:
 
     def upload(self, *args, **kwargs):
         return self._upload(*args, **kwargs)
+
+
+def test_upload_uses_timezone_without_overriding_an_explicit_offset(tmp_path, monkeypatch):
+    monkeypatch.setenv("TIMEZONE", "Asia/Shanghai")
+    csv_path = tmp_path / "rows.csv"
+    csv_path.write_text("ts\n2026-12-07 12:00:00\n2026-12-07T04:00:00Z\n", encoding="utf-8")
+    definition = TableDefinition(name="data", description="", columns=[TableColumn(name="ts", type="datetime")])
+    tunnel = _FakeTunnel()
+    harness = _UploadHarness(definition, tunnel)
+
+    harness.upload("data", str(csv_path))
+    rows = tunnel.session._writers[0].records
+    assert [row["ts"].isoformat() for row in rows] == [
+        "2026-12-07T12:00:00+08:00", "2026-12-07T04:00:00+00:00",
+    ]
+    assert rows[0]["ts"] == rows[1]["ts"]
+
+
+def test_upload_dry_run_rejects_a_nonexistent_local_time(tmp_path, monkeypatch):
+    monkeypatch.setenv("TIMEZONE", "America/New_York")
+    csv_path = tmp_path / "rows.csv"
+    csv_path.write_text("ts\n2026-03-08 02:30:00\n", encoding="utf-8")
+    definition = TableDefinition(name="data", description="", columns=[TableColumn(name="ts", type="datetime")])
+    tunnel = _FakeTunnel()
+    harness = _UploadHarness(definition, tunnel)
+    with pytest.raises(CsvParseError, match="explicit UTC offset") as exc:
+        harness.upload("data", str(csv_path), dry_run=True)
+    assert (exc.value.line, exc.value.column) == (2, "ts")
+    assert tunnel.create_calls == []
+
+
+def test_upload_preserves_the_successful_tunnel_commit_request_id(tmp_path):
+    csv_path = tmp_path / "rows.csv"
+    csv_path.write_text("id\n1\n", encoding="utf-8")
+    definition = TableDefinition(name="dx_flat", description="", columns=[TableColumn(name="id", type="bigint")])
+    tunnel = _FakeTunnel()
+
+    class Rest:
+        def request(self, url, method, stream=False, **kwargs):
+            request_id = "commit-request-123" if method == "post" else "blocks-lookup-456"
+            return SimpleNamespace(headers={"x-odps-request-id": request_id, "authorization": "discard"})
+
+    class Session(_FakeUploadSession):
+        def commit(self, block_ids):
+            tunnel.tunnel_rest.request("/table", "get", params={"uploadid": "fixture"})
+            tunnel.tunnel_rest.request("/table", "post", params={"uploadid": "fixture"})
+            super().commit(block_ids)
+
+    tunnel.tunnel_rest = Rest()
+    tunnel.session = Session()
+    receipt = _UploadHarness(definition, tunnel).upload("dx_flat", str(csv_path))
+
+    assert tunnel.session.committed_blocks == [0]
+    source, = receipt["source_requests"]
+    assert set(source) == {"action", "request_id", "observed_at"}
+    assert source["action"] == "commit_upload" and source["request_id"] == "commit-request-123"
+    assert datetime.fromisoformat(source["observed_at"]).utcoffset() is not None
+    assert "request" not in vars(tunnel.tunnel_rest)
 
 
 def test_upload_partitioned_passes_create_partition_true(tmp_path) -> None:
@@ -358,7 +418,7 @@ def test_upload_commits_the_owner_private_snapshot_when_source_changes(
     monkeypatch,
 ) -> None:
     """Bytes validated locally must be the exact bytes sent to Tunnel."""
-    from maxc_cli.backend import data as data_module
+    from maxc_cli.backends.tunnel import data as data_module
 
     csv_path = tmp_path / "rows.csv"
     csv_path.write_text("id\n1\n", encoding="utf-8")
@@ -418,7 +478,7 @@ def test_upload_cleanup_failure_after_commit_is_only_a_warning(
     cleanup_exception: BaseException,
 ) -> None:
     """A committed append must never look retryable because temp cleanup failed."""
-    from maxc_cli.backend import data as data_module
+    from maxc_cli.backends.tunnel import data as data_module
 
     csv_path = tmp_path / "rows.csv"
     csv_path.write_text("id\n1\n", encoding="utf-8")
@@ -587,7 +647,7 @@ class _DownloadHarness:
 
     def __init__(self, session: _FakeDownloadSession) -> None:
         self._session = session
-        from maxc_cli.backend.data import DataMixin
+        from maxc_cli.backends.tunnel.data import DataMixin
 
         self._download = DataMixin.download_table.__get__(self, _DownloadHarness)
 
@@ -606,6 +666,68 @@ class _DownloadHarness:
 
     def download(self, *args, **kwargs):
         return self._download(*args, **kwargs)
+
+
+
+def test_download_projects_only_source_receipts_from_its_tunnel_responses(tmp_path):
+    responses = iter([
+        {"x-odps-request-id": "init-prefix-001", "authorization": "discard"},
+        {"x-odps-request-id": "wrong-for-lookup", "x-acs-request-id": "discard"},
+        {"x-acs-request-id": "read-prefix-002", "x-auth-token": "discard"},
+    ])
+
+    class Rest:
+        def request(self, url, method, stream=False, **kwargs):
+            return SimpleNamespace(headers=next(responses))
+
+    class Session(_FakeDownloadSession):
+        def open_record_reader(self, start, count):
+            tunnel.tunnel_rest.request("/downloads", "get", stream=True, params={"downloadid": "fixture"})
+            return super().open_record_reader(start, count)
+
+    class Tunnel(_FakeDownloadTunnel):
+        tunnel_rest = Rest()
+
+        def create_download_session(self, *args, **kwargs):
+            self.tunnel_rest.request("/table", "post", params={"downloads": ""})
+            self.tunnel_rest.request("/table", "get", params={})
+            return super().create_download_session(*args, **kwargs)
+
+    session = Session([{"id": 1, "name": "Alice"}])
+    tunnel = Tunnel(session)
+    harness = _DownloadHarness(session)
+    harness._table_tunnel = lambda **kwargs: tunnel
+    receipt = harness.download("dx_flat", str(tmp_path / "rows.csv"))
+
+    source = receipt["source_requests"]
+    assert [(row["action"], row["request_id"]) for row in source] == [
+        ("create_download_session", "init-prefix-001"), ("read_download_data", "read-prefix-002"),
+    ]
+    assert all(set(row) == {"action", "request_id", "observed_at"} for row in source)
+    assert all(datetime.fromisoformat(row["observed_at"]).utcoffset() is not None for row in source)
+    assert "request" not in vars(tunnel.tunnel_rest)
+
+def test_download_decodes_datetime_using_the_configured_timezone(tmp_path, monkeypatch):
+    from odps import options
+    from odps.utils import MillisecondsConverter
+
+    original_zone = options.local_timezone
+    monkeypatch.setenv("TIMEZONE", "Asia/Shanghai")
+    definition = TableDefinition(name="data", description="", columns=[TableColumn(name="ts", type="datetime")])
+    session = _FakeDownloadSession([{}])
+    harness = _DownloadHarness(session)
+    harness.describe_table = lambda *args, **kwargs: definition
+
+    def read_records(start, count):
+        assert (start, count) == (0, 1)
+        yield {"ts": MillisecondsConverter().from_milliseconds(1_797_696_000_000)}
+
+    session.open_record_reader = read_records
+    output = tmp_path / "rows.csv"
+    harness.download("data", str(output))
+
+    assert output.read_text().splitlines() == ["ts", "2026-12-20 00:00:00"]
+    assert options.local_timezone == original_zone
 
 
 def test_download_failure_preserves_existing_target_and_cleans_temp(tmp_path) -> None:
@@ -684,6 +806,24 @@ def test_download_race_does_not_clobber_concurrently_created_target(
     assert list(tmp_path.glob(".rows.csv.*.tmp")) == []
 
 
+def test_download_publishes_in_a_workspace_without_hard_links(tmp_path, monkeypatch) -> None:
+    def unsupported_link(_source, _destination):
+        raise OSError(errno.EOPNOTSUPP, "hard links unavailable")
+
+    monkeypatch.setattr(os, "link", unsupported_link)
+    output = tmp_path / "download.csv"
+    harness = _DownloadHarness(
+        _FakeDownloadSession([{"id": 1, "name": "Alice"}])
+    )
+
+    receipt = harness.download("dx_flat", str(output))
+
+    assert receipt["rows_written"] == 1
+    assert receipt["bytes_written"] == len(output.read_bytes())
+    assert output.read_text(encoding="utf-8") == "id,name\n1,Alice\n"
+    assert list(tmp_path.glob(".download.csv.*.tmp")) == []
+
+
 def test_download_success_atomically_replaces_existing_target_with_overwrite(tmp_path) -> None:
     output = tmp_path / "rows.csv"
     output.write_text("old contents\n", encoding="utf-8")
@@ -710,7 +850,7 @@ class _SampleHarness:
         self._definition = definition
         self.project = "test_project"
         self.read_table_called = False
-        from maxc_cli.backend.data import DataMixin
+        from maxc_cli.backends.tunnel.data import DataMixin
         self._sample = DataMixin.sample_table.__get__(self, _SampleHarness)
 
         class _Client:
@@ -725,11 +865,29 @@ class _SampleHarness:
     def describe_table(self, *args, **kwargs):
         return self._definition
 
-    def _resolve_partition_for_sample(self, definition, partition, *, project):
+    def _resolve_partition_for_sample(self, definition, partition, *, project, schema=None):
         return partition, []
 
     def sample(self, *args, **kwargs):
         return self._sample(*args, **kwargs)
+
+
+def test_sampling_decodes_datetime_using_the_configured_timezone(monkeypatch):
+    from odps import options
+    from odps.utils import MillisecondsConverter
+
+    original_zone = options.local_timezone
+    monkeypatch.setenv("TIMEZONE", "Asia/Shanghai")
+    definition = TableDefinition(name="data", description="", columns=[TableColumn(name="ts", type="datetime")])
+    harness = _SampleHarness(definition)
+
+    def read_table(*args, **kwargs):
+        yield {"ts": MillisecondsConverter().from_milliseconds(1_797_696_000_000)}
+
+    harness.client.read_table = read_table
+    _, rows, _ = harness.sample("data", rows=1)
+    assert rows == [{"ts": "2026-12-20T00:00:00+08:00"}]
+    assert options.local_timezone == original_zone
 
 
 def test_sample_view_raises_validation_error_not_tunnel_blowup() -> None:
@@ -754,7 +912,7 @@ def test_sample_view_raises_validation_error_not_tunnel_blowup() -> None:
 def test_view_recovery_command_preserves_explicit_scope_and_agent_ua(
     monkeypatch,
 ) -> None:
-    from maxc_cli.odps_runtime import set_agent_user_agent
+    from maxc_cli.backends.request_context import set_agent_user_agent
 
     view_def = TableDefinition(
         name="my_view",
