@@ -2,6 +2,8 @@
 
 > 本文件面向 Claude Code、Codex、Cursor、Windsurf、Qwen 等 AI Agent，说明如何使用 MaxCompute CLI 完成数据任务。
 
+开发或修改命令、业务流程、后端适配器时，先读[开发架构与命令清单](docs/ARCHITECTURE.md)。
+
 ## CLI 与 Skill
 
 使用 Alibaba Cloud CLI 控制 MaxCompute 云产品；`aliyun maxc` 提供 MaxCompute 元数据、SQL、作业、权限和数据传输等数据面操作。公共云首选 `aliyun maxc`，独立 Python 入口 `maxc` 用于兼容或开发场景。
@@ -33,13 +35,13 @@ python3 -m pip install --upgrade maxc-cli
 先获取 Skill 路径并读取 `SKILL.md`：
 
 ```bash
-aliyun maxc agent skill --json
+aliyun maxc agent skill info --json
 ```
 
 不要根据记忆猜命令。如果指南与实时 CLI 冲突，先查看：
 
 ```bash
-aliyun maxc agent manifest --command meta.describe --json
+aliyun maxc agent manifest --command catalog.table.describe --json
 aliyun maxc <command> --help
 ```
 
@@ -61,7 +63,7 @@ aliyun maxc agent context --json
 
 不要在 `session-id` 或 User-Agent 中放入凭据、SQL、项目数据或用户标识。
 本地 help、`agent context`、`agent manifest`、`session show` 和
-`cache status` 可以省略 User-Agent。
+`catalog cache status` 可以省略 User-Agent。
 
 ## 执行前检查
 
@@ -69,12 +71,12 @@ aliyun maxc agent context --json
 
 ```bash
 aliyun maxc agent context --json
-aliyun maxc agent manifest --command meta.describe --json
+aliyun maxc agent manifest --command catalog.table.describe --json
 aliyun maxc agent doctor --online --user-agent "$MAXC_AGENT_UA" --json
 ```
 
 - `agent context` 只读取本地版本、配置与能力，不访问网络。`auth_status=configured` 不能证明凭据有效。
-- `agent manifest --command` 读取本次需要的精确命令（例中为 `meta.describe`）；省略筛选仍返回完整清单。旧版不支持筛选用对应命令的 `--help`。
+- `agent manifest --command` 读取本次需要的精确命令（例中为 `catalog.table.describe`）；省略筛选仍返回完整清单。旧版不支持筛选用对应命令的 `--help`。
 - `agent doctor --online` 执行在线身份检查。仅当 `data.ready=true` 时继续远端数据操作。
 - 旧版本缺少 `manifest` 时，查看对应 `--help`，然后优先升级 CLI。
 
@@ -105,7 +107,7 @@ Agent 调用默认添加 `--json`。`job wait --stream` 是标准例外，它在
 输出缓冲的 NDJSON 生命周期事件；它不是服务端实时流。
 
 ```bash
-aliyun maxc meta describe <table> --user-agent "$MAXC_AGENT_UA" --json
+aliyun maxc catalog table describe <table> --user-agent "$MAXC_AGENT_UA" --json
 ```
 
 ### 解析 Envelope v2.0
@@ -120,9 +122,9 @@ aliyun maxc meta describe <table> --user-agent "$MAXC_AGENT_UA" --json
 
 ### 表、Schema 与分区
 
-- 先运行 `meta list-schemas` 判断命名空间模型。三层项目或元数据明确要求时使用 `schema.table`；两层项目不要强行补 Schema。
-- 生成 SQL 前运行 `meta describe`，不要猜表结构或枚举值。
-- 对分区表，先运行 `meta partitions` 或 `meta latest-partition`，再加入明确的分区过滤条件。
+- 先运行 `catalog schema list` 判断命名空间模型。三层项目或元数据明确要求时使用 `schema.table`；两层项目不要强行补 Schema。
+- 生成 SQL 前运行 `catalog table describe`，不要猜表结构或枚举值。
+- 对分区表，先运行 `catalog partition list` 或 `catalog partition latest`，再加入明确的分区过滤条件。
 - 对范围较大或不熟悉的查询，先运行 `query cost`。
 
 ## 常用工作流
@@ -130,11 +132,11 @@ aliyun maxc meta describe <table> --user-agent "$MAXC_AGENT_UA" --json
 ### 发现并查询数据
 
 ```bash
-aliyun maxc meta search <keyword> --user-agent "$MAXC_AGENT_UA" --json
-aliyun maxc meta describe <table> --user-agent "$MAXC_AGENT_UA" --json
-aliyun maxc meta latest-partition <table> --user-agent "$MAXC_AGENT_UA" --json
+aliyun maxc catalog table search <keyword> --user-agent "$MAXC_AGENT_UA" --json
+aliyun maxc catalog table describe <table> --user-agent "$MAXC_AGENT_UA" --json
+aliyun maxc catalog partition latest <table> --user-agent "$MAXC_AGENT_UA" --json
 aliyun maxc query cost "SELECT ... WHERE <partition_filter>" --user-agent "$MAXC_AGENT_UA" --json
-aliyun maxc query "SELECT ... WHERE <partition_filter>" --user-agent "$MAXC_AGENT_UA" --json
+aliyun maxc query run "SELECT ... WHERE <partition_filter>" --user-agent "$MAXC_AGENT_UA" --json
 ```
 
 ### 环境排查
@@ -143,14 +145,14 @@ aliyun maxc query "SELECT ... WHERE <partition_filter>" --user-agent "$MAXC_AGEN
 aliyun maxc auth whoami --user-agent "$MAXC_AGENT_UA" --json
 aliyun maxc agent context --json
 aliyun maxc agent doctor --online --user-agent "$MAXC_AGENT_UA" --json
-aliyun maxc cache status --json
+aliyun maxc catalog cache status --json
 ```
 
 ### 权限检查
 
 ```bash
-aliyun maxc auth can-i --table <table> --operation Select --project <project> --user-agent "$MAXC_AGENT_UA" --json
-aliyun maxc auth can-i --object <schema> --type Schema --operation Describe --project <project> --user-agent "$MAXC_AGENT_UA" --json
+aliyun maxc permission can-i --table <table> --operation Select --project <project> --user-agent "$MAXC_AGENT_UA" --json
+aliyun maxc permission can-i --object <schema> --type Schema --operation Describe --project <project> --user-agent "$MAXC_AGENT_UA" --json
 ```
 
 `allowed=false` 表示权限检查成功且当前无该权限，不代表 CLI 执行失败。
@@ -175,7 +177,7 @@ aliyun maxc agent skill install <platform> --invocation aliyun-maxc --json
 
 - SQL 的 SELECT、SHOW、DESC、DESCRIBE、EXPLAIN 及已证明只读的 WITH 查询按读操作处理；
   其余语句均要求用户明确授权完整 statement、SET 上下文、project、schema、目标和影响，
-  再通过 `query` 或 `job submit` 一次提交一条语句并显式增加 `--force`。
+  再通过 `query` 或 `query submit` 一次提交一条语句并显式增加 `--force --allow-write`。
   已授权语句和 SET 参数交由 MaxCompute 校验语法与权限；客户端不维护写操作或 SET
   参数的正向白名单。SET 参数是否合法及是否有权使用由 MaxCompute 判断。
   报错和建议动作不是授权，不据此自行拼接或重放写操作。
@@ -190,8 +192,8 @@ aliyun maxc agent skill install <platform> --invocation aliyun-maxc --json
 | --- | --- | --- |
 | `VALIDATION_ERROR` | 认证或参数缺失 | 优先 OAuth；环境变量路径使用 `auth login --from-env` |
 | `BACKEND_CONNECTION_ERROR` | 后端不可达 | 检查网络并运行 `agent doctor --online` |
-| `PERMISSION_DENIED` | 无权限 | 使用 `auth can-i` 检查目标对象和操作 |
-| `NOT_FOUND` | 资源不存在 | 使用 `meta search` 或列表命令重新定位 |
+| `PERMISSION_DENIED` | 无权限 | 使用 `permission can-i` 检查目标对象和操作 |
+| `NOT_FOUND` | 资源不存在 | 使用 `catalog table search` 或列表命令重新定位 |
 | `COST_LIMIT_EXCEEDED` | 超出成本阈值 | 运行 `query cost` 后缩小扫描范围 |
 | `SQL_ERROR` | SQL 错误 | 根据错误上下文修正 SQL |
 | `JOB_TIMEOUT` | 等待超时 | 使用 `job wait <id> --timeout 600 --json` 继续等待 |

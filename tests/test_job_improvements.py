@@ -19,16 +19,14 @@ from maxc_cli.exceptions import BackendConnectionError, ValidationError
 # ---------------------------------------------------------------------------
 
 def make_app(tmp_path: Path) -> MaxCApp:
-    """Return a MaxCApp backed only by the local job store (no ODPS backend).
-
-    Uses load_backend=False so no credentials are needed.
-    Overrides state_dir to tmp_path/state to isolate each test's job store.
-    """
+    """Return a MaxCApp with a per-test job store and pagination cache."""
     config_path = tmp_path / "config.yaml"
-    config_path.write_text("default_project: test_project\n", encoding="utf-8")
+    config_path.write_text(
+        "default_project: test_project\nstate_dir: state\ncache_dir: cache\n",
+        encoding="utf-8",
+    )
     app = MaxCApp(cwd=tmp_path, config_path=config_path, load_backend=False)
     app.remote_jobs = False
-    app.config.state_dir = tmp_path / "state"  # isolate from other tests
     return app
 
 
@@ -83,7 +81,7 @@ class FakeInstance:
 
 def make_job_mixin_with_instance(instance: FakeInstance):
     """Return a JobMixin-like object whose _get_instance returns the given instance."""
-    from maxc_cli.backend.job import JobMixin
+    from maxc_cli.backends.fe.job import JobMixin
 
     class _TestBackend(JobMixin):
         project = "test_project"
@@ -106,7 +104,7 @@ def make_job_mixin_with_instance(instance: FakeInstance):
 
 
 def test_safe_logview_removes_signed_query_fragment_and_userinfo():
-    from maxc_cli.backend.job import JobMixin
+    from maxc_cli.backends.fe.job import JobMixin
 
     instance = MagicMock()
     instance.get_logview_address.return_value = (
@@ -120,7 +118,7 @@ def test_safe_logview_removes_signed_query_fragment_and_userinfo():
 
 
 def test_safe_logview_keeps_numeric_mcqa_subquery_but_removes_signature():
-    from maxc_cli.backend.job import JobMixin
+    from maxc_cli.backends.fe.job import JobMixin
 
     instance = MagicMock()
     instance.get_logview_address.return_value = (
@@ -134,7 +132,7 @@ def test_safe_logview_keeps_numeric_mcqa_subquery_but_removes_signature():
 
 
 def test_safe_logview_fail_closes_for_malformed_authority_with_userinfo():
-    from maxc_cli.backend.job import JobMixin
+    from maxc_cli.backends.fe.job import JobMixin
 
     instance = MagicMock()
     instance.get_logview_address.return_value = (
@@ -165,7 +163,7 @@ def test_safe_logview_fail_closes_for_malformed_authority_with_userinfo():
 def test_safe_logview_fail_closes_for_non_http_or_structurally_invalid_url(
     unsafe_url,
 ):
-    from maxc_cli.backend.job import JobMixin
+    from maxc_cli.backends.fe.job import JobMixin
 
     instance = MagicMock()
     instance.get_logview_address.return_value = unsafe_url
@@ -177,7 +175,7 @@ def test_safe_logview_fail_closes_for_non_http_or_structurally_invalid_url(
 
 
 def test_safe_logview_preserves_valid_explicit_port():
-    from maxc_cli.backend.job import JobMixin
+    from maxc_cli.backends.fe.job import JobMixin
 
     instance = MagicMock()
     instance.get_logview_address.return_value = (
@@ -190,7 +188,7 @@ def test_safe_logview_preserves_valid_explicit_port():
 
 
 def test_logview_output_keeps_legacy_access_and_job_insights_routing():
-    from maxc_cli.backend.job import JobMixin
+    from maxc_cli.backends.fe.job import JobMixin
     from maxc_cli.models import Envelope
 
     for url in (
@@ -207,8 +205,8 @@ def test_logview_output_keeps_legacy_access_and_job_insights_routing():
 
 
 def test_logview_output_drops_unrelated_secrets_and_default_still_redacts_token():
+    from maxc_cli.contracts.logview import sanitize_logview_url
     from maxc_cli.models import Envelope
-    from maxc_cli.utils import sanitize_logview_url
 
     routing = "h=https://service.example.test/api&p=test_proj&i=job-1"
     url = f"https://logview.example.test/logview/?{routing}&token=fixture-access&secret=other-secret#fragment"
@@ -225,7 +223,7 @@ def test_logview_output_drops_unrelated_secrets_and_default_still_redacts_token(
     "h=https://service.example.test/api?secret=hidden&p=test_proj&i=job-1",
 ])
 def test_logview_output_never_preserves_token_without_safe_complete_routing(routing):
-    from maxc_cli.utils import sanitize_logview_url
+    from maxc_cli.contracts.logview import sanitize_logview_url
 
     url = f"https://logview.example.test/logview/?{routing}&token=fixture-access"
     assert "fixture-access" not in sanitize_logview_url(url, include_access_token=True)
@@ -291,12 +289,45 @@ def test_polling_does_not_treat_suspended_or_unknown_status_as_terminal() -> Non
     assert instance._reload_calls == 4
 
 
+@pytest.mark.parametrize(
+    ("task_states", "expected"),
+    [(["CANCELLED"], "cancelled"), (["SUCCESS", "CANCELED"], "cancelled"),
+     (["FAILED", "CANCELLED"], "failure"), (["UNKNOWN", "CANCELLED"], "failure"),
+     (["FAILED"], "failure"), ([], "failure")],
+)
+def test_terminated_job_uses_explicit_task_cancellation(tmp_path, task_states, expected) -> None:
+    from enum import Enum
+    from types import SimpleNamespace
+
+    from maxc_cli.backends.fe.job import JobMixin
+
+    state = Enum("TaskStatus", "CANCELLED CANCELED SUCCESS FAILED UNKNOWN")
+    instance = SimpleNamespace(
+        id="job-test", status="TERMINATED", reload=lambda **_: None,
+        get_task_statuses=lambda: {str(i): SimpleNamespace(status=state[value])
+                                   for i, value in enumerate(task_states)},
+        is_successful=lambda: False,
+        get_task_results=lambda: {"task": "Task failed"},
+        start_time=None, end_time=None,
+    )
+    info = JobMixin()._instance_to_job_info(instance, project="test_project")
+    envelope = make_app(tmp_path)._job_info_envelope("job.status", info)
+    assert info.status == expected
+    if expected == "cancelled":
+        assert envelope.status == "success"
+        assert envelope.data["stage"] == envelope.data["status"] == "cancelled"
+        assert envelope.error is None
+    else:
+        assert envelope.status == "failure"
+        assert envelope.error.code == "EXECUTION_FAILED"
+
+
 @pytest.mark.parametrize("error_name", ["InvalidArgument", "InvalidParameter"])
 def test_job_info_rejects_malformed_instance_ids(error_name: str) -> None:
     """PyODPS input errors must not degrade into a successful pending status."""
     from odps import errors as odps_errors
 
-    from maxc_cli.backend.job import JobMixin
+    from maxc_cli.backends.fe.job import JobMixin
 
     error_type = getattr(odps_errors, error_name)
 
@@ -467,7 +498,7 @@ def test_job_result_second_page(tmp_path: Path) -> None:
 
 def test_job_result_beyond_end_returns_empty(tmp_path: Path) -> None:
     """Cursor past the end of results returns empty rows, has_more=False."""
-    from maxc_cli.utils import encode_cursor
+    from maxc_cli.contracts.pagination import encode_cursor
     app = make_app(tmp_path)
     job_id = _make_job_with_rows(app, 3)
 
@@ -484,14 +515,14 @@ def test_job_result_beyond_end_returns_empty(tmp_path: Path) -> None:
 
 
 def test_job_result_rejects_missing_local_cursor_context(tmp_path: Path) -> None:
-    """A forged session id must not become an offset for an unrelated job."""
-    from maxc_cli.utils import encode_cursor
+    """A cursor without a saved session must be rejected."""
+    from maxc_cli.contracts.pagination import encode_cursor
 
     app = make_app(tmp_path)
     job_id = _make_job_with_rows(app, 5)
 
-    # cursor with offset=2 and a fake session_id=999
-    cursor = encode_cursor(2, session_id=999)
+    existing_session_id = app.cache.create_session(job_id=job_id, project="test_project")
+    cursor = encode_cursor(2, session_id=existing_session_id + 1)
     with pytest.raises(ValidationError, match="context no longer exists"):
         app.job_result(job_id, max_rows=2, cursor=cursor)
 
@@ -511,7 +542,41 @@ def test_job_result_rejects_cursor_from_another_local_job(tmp_path: Path) -> Non
 def test_logview_rejects_invalid_nested_endpoint_authority(endpoint):
     from urllib.parse import urlencode
 
-    from maxc_cli.utils import sanitize_logview_url
+    from maxc_cli.contracts.logview import sanitize_logview_url
 
     url = "https://logview.example.test/logview/?" + urlencode({"h": endpoint, "p": "proj", "i": "job-1", "token": "fixture-access"})
     assert "fixture-access" not in sanitize_logview_url(url, include_access_token=True)
+
+
+def test_remote_list_jobs_reads_newest_across_fe_windows(monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from maxc_cli.backends.fe import job
+
+    now = 1000
+    monkeypatch.setattr(job, "time", lambda: now)
+
+    def item(identifier, timestamp):
+        return SimpleNamespace(id=identifier, start_time=datetime.fromtimestamp(timestamp, timezone.utc))
+
+    current = item("current", 999)
+    boundary = item("boundary", now + 1 - 60)
+    older = item("older", 900)
+    oldest = item("oldest", 500)
+    windows = []
+
+    def list_instances(*, project, start_time, end_time):
+        assert project == "fixture"
+        windows.append((start_time, end_time))
+        for instance in (oldest, older, boundary, current):
+            if start_time <= instance.start_time.timestamp() <= end_time:
+                yield instance
+
+    backend = job.JobMixin()
+    backend.client = SimpleNamespace(list_instances=list_instances)
+    backend._instance_to_job_info = lambda instance, **kwargs: instance
+    rows, more = backend.list_jobs(project="fixture", limit=3)
+    assert [instance.id for instance in rows] == ["current", "boundary", "older"]
+    assert more
+    assert windows == [(941, 1001), (401, 941)]

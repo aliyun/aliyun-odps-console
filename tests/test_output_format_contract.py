@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import errno
 import json
 import shlex
 from io import StringIO
@@ -14,9 +15,10 @@ import pytest
 pytestmark = pytest.mark.unit
 
 import maxc_cli.cli as cli_module
-from maxc_cli.cli import run
-from maxc_cli.exceptions import SqlError
+from maxc_cli.cli import build_parser, run
+from maxc_cli.exceptions import SqlError, ValidationError
 from maxc_cli.models import AgentHints, Envelope, action
+from maxc_cli.presentation.results import _validate_output_request
 
 
 def _rendered_action(payload: dict, action_id: str) -> dict:
@@ -220,7 +222,7 @@ def test_list_commands_emit_their_record_collection(
         tmp_path,
         monkeypatch,
         app,
-        ["--format", output_format, "meta", "list-tables"],
+        ["--format", output_format, "catalog", "table", "list"],
     )
 
     assert code == 0
@@ -296,7 +298,7 @@ def test_empty_query_csv_emits_schema_header(
         tmp_path,
         monkeypatch,
         app,
-        ["--format", "csv", "query", "SELECT id, note FROM t WHERE 1 = 0"],
+        ["--format", "csv", "query", "run", "SELECT id, note FROM t WHERE 1 = 0"],
     )
 
     assert code == 0
@@ -333,7 +335,7 @@ def test_empty_search_csv_emits_stable_header(
 
 def test_preparse_format_detection_stops_at_posix_terminator() -> None:
     assert cli_module._argv_requested_output_format(
-        ["query", "--", "SELECT", "--format", "csv"]
+        ["query", "run", "--", "SELECT", "--format", "csv"]
     ) is None
 
 
@@ -358,6 +360,7 @@ def test_query_file_and_stdout_match_when_formats_match(
             "--format",
             output_format,
             "query",
+            "run",
             "SELECT id, note FROM t",
             "--output",
             str(output_path),
@@ -376,6 +379,23 @@ def test_query_file_and_stdout_match_when_formats_match(
         assert payload["metadata"]["output_written"] is True
 
 
+def test_record_format_error_uses_public_command_names() -> None:
+    args = build_parser().parse_args(
+        ["--format", "csv", "semantic", "package", "get", "sales"]
+    )
+
+    with pytest.raises(ValidationError) as captured:
+        _validate_output_request(args, args.resolved_command)
+
+    message = captured.value.message
+    assert "`semantic.package.get` returns a structured object" in message
+    assert "Supported commands:" in message
+    assert "catalog.table.list" in message
+    assert "project.list" in message
+    assert "semantic.annotation.list-missing" in message
+    assert "meta." not in message
+
+
 def test_output_format_requires_output_and_does_not_execute_query(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -386,7 +406,7 @@ def test_output_format_requires_output_and_does_not_execute_query(
         tmp_path,
         monkeypatch,
         app,
-        ["query", "SELECT 1", "--output-format", "csv", "--json"],
+        ["query", "run", "SELECT 1", "--output-format", "csv", "--json"],
     )
 
     assert code == 2
@@ -440,7 +460,7 @@ def test_query_dry_run_rejects_record_format_before_backend_call(
         tmp_path,
         monkeypatch,
         app,
-        ["--format", "csv", "query", "SELECT 1", "--dry-run"],
+        ["--format", "csv", "query", "run", "SELECT 1", "--dry-run"],
     )
 
     assert code == 2
@@ -461,7 +481,7 @@ def test_raised_query_error_uses_requested_format_and_exit_code(
         tmp_path,
         monkeypatch,
         app,
-        ["--format", output_format, "query", "not valid SQL"],
+        ["--format", output_format, "query", "run", "not valid SQL"],
     )
 
     assert code == 4
@@ -487,7 +507,7 @@ def test_unexpected_query_error_uses_requested_format_and_exit_one(
         tmp_path,
         monkeypatch,
         app,
-        ["--format", output_format, "query", "SELECT 1"],
+        ["--format", output_format, "query", "run", "SELECT 1"],
     )
 
     assert code == 1
@@ -522,6 +542,7 @@ def test_failure_envelope_does_not_overwrite_query_output_file(
             "--format",
             output_format,
             "query",
+            "run",
             "not valid SQL",
             "--output",
             str(output_path),
@@ -548,7 +569,7 @@ def test_existing_output_is_rejected_before_query_without_overwrite(
         tmp_path,
         monkeypatch,
         app,
-        ["--json", "query", "SELECT 1", "--output", str(output_path)],
+        ["--json", "query", "run", "SELECT 1", "--output", str(output_path)],
     )
 
     payload = json.loads(stdout)
@@ -578,6 +599,7 @@ def test_failed_output_replace_preserves_existing_file_and_remote_result(
         [
             "--json",
             "query",
+            "run",
             "SELECT 1",
             "--output",
             str(output_path),
@@ -614,7 +636,7 @@ def test_concurrent_output_creation_is_not_overwritten(
         tmp_path,
         monkeypatch,
         app,
-        ["--json", "query", "SELECT 1", "--output", str(output_path)],
+        ["--json", "query", "run", "SELECT 1", "--output", str(output_path)],
     )
 
     payload = json.loads(stdout)
@@ -674,7 +696,7 @@ def test_statement_result_emits_success_control_record_not_blank_output(
         tmp_path,
         monkeypatch,
         app,
-        ["--format", output_format, "query", "CREATE TABLE t (id BIGINT)", "--force"],
+        ["--format", output_format, "query", "run", "CREATE TABLE t (id BIGINT)", "--force", "--allow-write"],
     )
 
     assert code == 0
@@ -722,6 +744,7 @@ def test_pending_query_defers_output_without_writing_control_envelope(
         [
             "--json",
             "query",
+            "run",
             "SELECT 1",
             "--wait",
             "0",
@@ -845,6 +868,23 @@ def test_job_result_output_preflight_rejects_existing_file_before_remote_fetch(
     assert output_path.read_text(encoding="utf-8") == "keep\n"
 
 
+def test_exclusive_output_on_linkless_workspace_keeps_a_concurrent_destination(tmp_path, monkeypatch):
+    from maxc_cli.state.files import publish_new_output
+
+    staged = tmp_path / "staged"
+    staged.write_bytes(b"new contents")
+    destination = tmp_path / "destination"
+
+    def unsupported_link(_source, _destination):
+        destination.write_bytes(b"concurrent contents")
+        raise OSError(errno.ENOTSUP, "hard links unavailable")
+
+    monkeypatch.setattr(cli_module.os, "link", unsupported_link)
+    with pytest.raises(FileExistsError):
+        publish_new_output(staged, destination)
+    assert destination.read_bytes() == b"concurrent contents"
+
+
 def test_job_result_output_format_requires_output_before_remote_fetch(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -872,7 +912,7 @@ def test_raised_query_failure_keeps_usable_logview_on_stderr(tmp_path, monkeypat
         def query(self, **_kwargs):
             raise SqlError("invalid SQL", instance_id="job-42", logview=url)
 
-    code, stdout, stderr = _run_with_app(tmp_path, monkeypatch, Raising(), ["query", "SELECT 1"])
+    code, stdout, stderr = _run_with_app(tmp_path, monkeypatch, Raising(), ["query", "run", "SELECT 1"])
     assert code != 0
     assert stdout == ""
     assert "job-42" in stderr

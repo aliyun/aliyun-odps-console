@@ -6,7 +6,7 @@ import pytest
 
 pytestmark = pytest.mark.unit
 
-from maxc_cli.backend.auth import AuthMixin
+from maxc_cli.backends.fe.auth import AuthMixin
 from maxc_cli.exceptions import ValidationError
 
 

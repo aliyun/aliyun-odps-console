@@ -4,7 +4,7 @@
 
 After the CLI is available, append the session User-Agent declared in SKILL.md
 to each MaxCompute command that calls a cloud API: `--user-agent "$UA"`.
-Local help, `agent context`, `agent manifest`, `session show`, and `cache status`
+Local help, `agent context`, `agent manifest`, `session show`, and `catalog cache status`
 may omit it.
 
 ## Preferred Public-Cloud Entry
@@ -68,7 +68,7 @@ After either installation path:
 
 ```bash
 {{cli}} agent context --json
-{{cli}} agent skill --json
+{{cli}} agent skill info --json
 ```
 
 These checks are local; they do not prove online readiness. For a requested

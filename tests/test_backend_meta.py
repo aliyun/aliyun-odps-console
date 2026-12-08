@@ -1,4 +1,4 @@
-"""Tests for src/maxc_cli/backend/meta.py best-effort helpers.
+"""Tests for src/maxc_cli/backends/fe/meta.py best-effort helpers.
 
 These helpers (_table_head, _list_partitions, _max_partition_spec) are
 deliberately tolerant of ODPS errors — sample rows and partition lists
@@ -8,10 +8,13 @@ implementation defect will silently degrade describe output instead
 of surfacing.
 """
 
+from datetime import datetime, timezone
+
 import pytest
 from odps.errors import ODPSError
 
-from maxc_cli.backend.meta import MetaMixin
+from maxc_cli.backends.fe.meta import MetaMixin
+from maxc_cli.config import TableColumn, TableDefinition
 
 
 class _StubMeta(MetaMixin):
@@ -92,6 +95,23 @@ def test_max_partition_spec_propagates_python_bug():
         _stub()._max_partition_spec(_MaxPartitionPythonBugTable())
 
 
+def test_latest_partition_fast_path_leaves_unlisted_partition_count_unknown(monkeypatch):
+    backend = _stub()
+    monkeypatch.setattr(backend, "_max_partition_spec", lambda _: "ds='20261203'")
+    definition = TableDefinition("events", "", partition_columns=[TableColumn("ds", "string")])
+
+    result, _ = backend._latest_partition_info_from_table(object(), definition)
+
+    assert result["latest_partition_values"] == {"ds": "20261203"}
+    assert result["latest_partition_source"] == "odps_get_max_partition"
+    assert result["visible_partition_count"] is None
+
+    monkeypatch.setattr(backend, "_max_partition_spec", lambda _: None)
+    monkeypatch.setattr(backend, "_list_partitions", lambda _, *, limit: [])
+    result, _ = backend._latest_partition_info_from_table(object(), definition)
+    assert result["visible_partition_count"] == 0
+
+
 def test_describe_table_metadata_does_not_read_rows_or_partition_values():
     class Column:
         def __init__(self, name, type_name):
@@ -108,8 +128,9 @@ def test_describe_table_metadata_does_not_read_rows_or_partition_values():
         comment = "Orders"
         table_schema = Schema()
         owner = "owner"
-        creation_time = None
-        last_data_modified_time = None
+        creation_time = datetime(2026, 10, 1, tzinfo=timezone.utc)
+        last_meta_modified_time = datetime(2026, 10, 2, tzinfo=timezone.utc)
+        last_data_modified_time = datetime(2026, 10, 3, tzinfo=timezone.utc)
         is_virtual_view = False
         size = 128
         lifecycle = None
@@ -126,6 +147,9 @@ def test_describe_table_metadata_does_not_read_rows_or_partition_values():
     result = backend.describe_table_metadata("orders", project="p", schema="s")
 
     assert result.name == "orders"
+    assert result.created_at == "2026-10-01T00:00:00+00:00"
+    assert result.last_metadata_modified_at == "2026-10-02T00:00:00+00:00"
+    assert result.updated_at == "2026-10-03T00:00:00+00:00"
     assert [column.name for column in result.columns] == ["id"]
     assert [column.name for column in result.partition_columns] == ["ds"]
     assert result.sample_rows == []

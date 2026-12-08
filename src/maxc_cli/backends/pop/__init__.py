@@ -1,0 +1,1 @@
+"""MaxCompute OpenAPI protocol adapter."""

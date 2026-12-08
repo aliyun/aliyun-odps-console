@@ -8,15 +8,16 @@ from pathlib import Path
 
 import pytest
 
-from maxc_cli._samples import SAMPLES
 from maxc_cli.cli import (
     _AUTO_LOGIN_EXEMPT_COMMANDS,
     _command_manifest,
     _emit_envelope,
-    _handle_job_wait,
     build_parser,
     run,
 )
+from maxc_cli.commands.job import _handle_job_wait
+from maxc_cli.commands.layout import public_name
+from maxc_cli.commands.samples import SAMPLES
 from maxc_cli.exceptions import ErrorPayload
 from maxc_cli.models import Envelope
 
@@ -87,6 +88,19 @@ def test_every_live_command_has_a_safe_discovery_sample():
     assert "--dry-run" in SAMPLES["data.upload"]
 
 
+def test_every_public_manifest_argument_has_nonempty_help():
+    manifest = _command_manifest(build_parser())
+
+    assert len(manifest["commands"]) == 223
+    missing = [
+        (command["command"], argument["name"])
+        for command in manifest["commands"]
+        for argument in command["arguments"]
+        if argument["visibility"] == "public" and not argument["help"].strip()
+    ]
+    assert missing == []
+
+
 def test_manifest_advertises_the_config_environment_globally(monkeypatch):
     monkeypatch.setenv("MAXC_CONFIG", "/path/to/persistent/config.yaml")
     manifest, commands = _commands()
@@ -98,7 +112,7 @@ def test_manifest_advertises_the_config_environment_globally(monkeypatch):
     assert all(arg["name"] != "config" for arg in commands["auth.whoami"]["arguments"])
 
 
-@pytest.mark.parametrize("selector", ["data.upload", "job result", "query", "agent.skill.install"])
+@pytest.mark.parametrize("selector", ["data.upload", "job result", "query.run", "agent.skill.install"])
 def test_scoped_manifest_keeps_the_exact_entry_and_shared_contracts(tmp_path, monkeypatch, selector):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
@@ -147,7 +161,7 @@ def test_read_only_discovery_leaves_a_fresh_home_untouched(
     argv: list[str],
 ):
     """Prove the no-write claim against the actual CLI, not its manifest text."""
-    from maxc_cli.helpers import ODPS_ENV_ALIASES
+    from maxc_cli.auth.settings import ODPS_ENV_ALIASES
 
     home = tmp_path / "home"
     work = home / "work"
@@ -208,7 +222,7 @@ def test_zero_write_discovery_output_failure_does_not_create_audit_state(
 def test_manifest_effect_conditions_match_parser_flags_and_runtime_branches():
     manifest, commands = _commands()
 
-    query_arguments = {argument["name"]: argument for argument in commands["query"]["arguments"]}
+    query_arguments = {argument["name"]: argument for argument in commands["query.run"]["arguments"]}
     for retry_argument in ("retry_on", "max_retries", "retry_backoff"):
         assert query_arguments[retry_argument]["visibility"] == "deprecated_or_internal"
         assert query_arguments[retry_argument]["agent_allowed"] is False
@@ -218,7 +232,7 @@ def test_manifest_effect_conditions_match_parser_flags_and_runtime_branches():
     assert [variant["sets"] for variant in fallback["variants"]] == [True, False]
     submit_arguments = {
         argument["name"]: argument
-        for argument in commands["job.submit"]["arguments"]
+        for argument in commands["query.submit"]["arguments"]
     }
     submit_fallback = submit_arguments["mcqa_fallback"]
     assert submit_fallback["visibility"] == "deprecated_or_internal"
@@ -318,16 +332,16 @@ def test_manifest_effect_conditions_match_parser_flags_and_runtime_branches():
         "auth_continuations_for_target_and_expired_entries",
     } <= logout_targets
 
-    submit_context = _effect(commands["job.submit"], "job_followup_context")
+    submit_context = _effect(commands["query.submit"], "job_followup_context")
     assert submit_context["when"] == {"arg": "dry_run", "equals": False}
     assert submit_context["best_effort"] is True
     for name in ("job.status", "job.wait", "job.result", "job.cancel", "job.diagnose"):
         targets = {effect["target"] for effect in commands[name]["effects"]}
         assert {"job_state_lock", "job_followup_context"} <= targets
 
-    query_cursor_read = _effect(commands["query"], "pagination_context")
+    query_cursor_read = _effect(commands["query.run"], "pagination_context")
     assert query_cursor_read["when"] == {"arg": "cursor", "present": True}
-    query_submit = _effect(commands["query"], "maxcompute_sql_job")
+    query_submit = _effect(commands["query.run"], "maxcompute_sql_job")
     assert {"arg": "cursor", "present": False} in query_submit["when"]["all"]
     result_cursor_effects = [
         effect
@@ -342,8 +356,8 @@ def test_manifest_effect_conditions_match_parser_flags_and_runtime_branches():
     bootstrap = next(
         flow for flow in manifest["implicit_flows"] if flow["id"] == "interactive_oauth_bootstrap"
     )
-    assert bootstrap["excluded_commands"] == sorted(_AUTO_LOGIN_EXEMPT_COMMANDS)
-    assert {"auth.can-i", "cache.build"} <= set(bootstrap["excluded_commands"])
+    assert bootstrap["excluded_commands"] == sorted(public_name(name) for name in _AUTO_LOGIN_EXEMPT_COMMANDS)
+    assert {"permission.can-i", "catalog.cache.build"} <= set(bootstrap["excluded_commands"])
     implicit_ids = {flow["id"] for flow in manifest["implicit_flows"]}
     assert {
         "default_config_permission_repair",
@@ -378,7 +392,7 @@ def test_manifest_effect_conditions_match_parser_flags_and_runtime_branches():
 def test_manifest_declares_output_preflight_side_effects() -> None:
     _, commands = _commands()
 
-    for command_name in ("query", "job.result"):
+    for command_name in ("query.run", "job.result"):
         command = commands[command_name]
         parent_effect = _effect(command, "output_parent_directories")
         assert parent_effect["kind"] == "create"
@@ -411,7 +425,7 @@ def test_manifest_query_result_file_defers_every_pending_format() -> None:
         "output_written": False,
         "output_deferred": True,
     }
-    assert commands["query"]["output"]["rules"][1]["file_shape_contract"] == (
+    assert commands["query.run"]["output"]["rules"][1]["file_shape_contract"] == (
         "query_result_file"
     )
     assert commands["job.result"]["output"]["rules"][0][
@@ -435,7 +449,7 @@ def test_manifest_record_shapes_match_actual_emitters():
         default_format="json",
     )
     assert json.loads(ndjson.getvalue()) == {"value": 7}
-    assert _shape(manifest, commands["query"], "ndjson_records") == "records"
+    assert _shape(manifest, commands["query.run"], "ndjson_records") == "records"
 
     json_output = StringIO()
     _emit_envelope(
@@ -446,7 +460,7 @@ def test_manifest_record_shapes_match_actual_emitters():
     )
     json_payload = json.loads(json_output.getvalue())
     assert (json_payload["version"], json_payload["status"]) == ("2.0", "success")
-    assert _shape(manifest, commands["query"], "json") == "envelope"
+    assert _shape(manifest, commands["query.run"], "json") == "envelope"
 
     query_failure = Envelope(
         command="query",
@@ -469,7 +483,7 @@ def test_manifest_record_shapes_match_actual_emitters():
     assert len(rows) == 1
     assert rows[0]["status"] == "failure"
     assert rows[0]["error_code"] == "SQL_ERROR"
-    assert _shape(manifest, commands["query"], "csv_control") == "control_record"
+    assert _shape(manifest, commands["query.run"], "csv_control") == "control_record"
 
     ndjson_control = StringIO()
     _emit_envelope(
@@ -481,7 +495,7 @@ def test_manifest_record_shapes_match_actual_emitters():
     control_payload = json.loads(ndjson_control.getvalue())
     assert control_payload["version"] == "2.0"
     assert control_payload["status"] == "failure"
-    assert _shape(manifest, commands["query"], "ndjson_control") == "envelope"
+    assert _shape(manifest, commands["query.run"], "ndjson_control") == "envelope"
 
 
 def test_manifest_job_wait_stream_shape_matches_terminal_lifecycle_event():
@@ -516,3 +530,18 @@ def test_manifest_job_wait_stream_shape_matches_terminal_lifecycle_event():
     assert events[-1]["status"] == "pending"
     assert events[-1]["metadata"]["project"] == "project-1"
     assert _shape(manifest, commands["job.wait"], "job_wait_stream") == "lifecycle_event"
+
+
+def test_manifest_remote_write_summary_remains_conservative_for_confirmed_operations():
+    _, commands = _commands()
+    for command in commands.values():
+        if any(effect["scope"] == "remote" and effect.get("required_flag") == "--allow-write"
+               for effect in command["effects"]):
+            assert command["effect"] == "remote_write", command["command"]
+
+    diagnosis = commands["job.diagnose"]
+    assert any(argument["flags"] == ["--diagnosis-id"] for argument in diagnosis["arguments"])
+    read = next(effect for effect in diagnosis["effects"]
+                if effect["target"] == "topconsole_sql_diagnosis_task" and effect["kind"] == "read")
+    assert {"arg": "diagnosis_id", "present": True} in read["when"]["any"]
+    assert "required_flag" not in read

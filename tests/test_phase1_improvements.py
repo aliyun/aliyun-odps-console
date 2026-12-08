@@ -10,13 +10,13 @@ class TestSuggestedAction:
         sa = SuggestedAction(
             id="meta.describe",
             title="Describe table",
-            command="maxc meta describe my_table --json",
+            command="maxc catalog table describe my_table --json",
         )
         d = sa.to_dict()
-        assert d["id"] == "meta.describe"
+        assert d["id"] == "catalog.table.describe"
         assert d["title"] == "Describe table"
         assert d["command"] == (
-            "maxc --user-agent <user_agent> meta describe my_table --json"
+            "maxc --user-agent <user_agent> catalog table describe my_table --json"
         )
         assert d["executable"] is False
         assert d["placeholders"]["user_agent"] == "<user_agent>"
@@ -26,7 +26,7 @@ class TestSuggestedAction:
         sa = SuggestedAction(
             id="meta.describe",
             title="Describe table",
-            command="maxc meta describe <table_name> --json",
+            command="maxc catalog table describe <table_name> --json",
             executable=False,
             placeholders={"table_name": "<table_name>"},
         )
@@ -42,7 +42,7 @@ class TestActionFactory:
             metadata={},
         )
         assert sa.id == "meta.describe"
-        assert sa.command == "maxc meta describe my_schema.my_table --json"
+        assert sa.command == "maxc catalog table describe my_schema.my_table --json"
         assert sa.executable is True
         assert sa.title != ""
 
@@ -62,13 +62,13 @@ class TestActionFactory:
 
     def test_action_meta_semantic_get(self):
         sa = action("meta.semantic.get", data={"table_name": "my_schema.users"})
-        assert "meta semantic get" in sa.command
+        assert "semantic annotation get" in sa.command
         assert "my_schema.users" in sa.command
         assert sa.executable is True
 
     def test_action_meta_semantic_set(self):
         sa = action("meta.semantic.set", data={"table_name": "users"})
-        assert "meta semantic set" in sa.command
+        assert "semantic annotation set" in sa.command
         assert "users" in sa.command
         assert sa.executable is False
         assert sa.placeholders == {
@@ -77,7 +77,7 @@ class TestActionFactory:
 
     def test_action_meta_semantic_list_missing(self):
         sa = action("meta.semantic.list-missing")
-        assert "meta semantic list-missing" in sa.command
+        assert "semantic annotation list-missing" in sa.command
         assert sa.executable is True
 
 
@@ -87,7 +87,7 @@ class TestAgentHintsWithActions:
             SuggestedAction(
                 id="meta.describe",
                 title="Describe table",
-                command="maxc meta describe schools --json",
+                command="maxc catalog table describe schools --json",
             ),
             SuggestedAction(
                 id="data.sample",
@@ -102,9 +102,9 @@ class TestAgentHintsWithActions:
             action["placeholders"]["user_agent"] == "<user_agent>"
             for action in d["actions"]
         )
-        assert d["action_ids"] == ["meta.describe", "data.sample"]
+        assert d["action_ids"] == ["catalog.table.describe", "data.sample"]
         assert [item["id"] for item in d["actions"]] == [
-            "meta.describe",
+            "catalog.table.describe",
             "data.sample",
         ]
 
@@ -118,7 +118,7 @@ class TestAgentHintsWithActions:
                 SuggestedAction(
                     id="meta.describe",
                     title="Describe table",
-                    command="maxc meta describe <table_name> --json",
+                    command="maxc catalog table describe <table_name> --json",
                     executable=False,
                     placeholders={"table_name": "<table_name>"},
                 ),
@@ -127,7 +127,7 @@ class TestAgentHintsWithActions:
         payload = envelope.to_dict()
         hints = payload["agent_hints"]
         assert "next_actions" not in hints
-        assert hints["action_ids"] == ["meta.describe"]
+        assert hints["action_ids"] == ["catalog.table.describe"]
         assert hints["actions"][0]["executable"] is False
 
 
@@ -225,7 +225,7 @@ class TestNewErrorSubclasses:
 
 
 
-from maxc_cli.output import render_brief, render_markdown
+from maxc_cli.presentation.rendering import render_brief, render_markdown
 
 
 class TestRenderMarkdown:
@@ -310,11 +310,11 @@ class TestRenderMarkdown:
             data={"rows": [], "total_rows": 0},
             metadata={},
             agent_hints=AgentHints(actions=[
-                SuggestedAction(id="meta.describe", title="Describe table", command="maxc meta describe t --json"),
+                SuggestedAction(id="meta.describe", title="Describe table", command="maxc catalog table describe t --json"),
             ]),
         )
         md = render_markdown(envelope)
-        assert "maxc --user-agent <user_agent> meta describe" in md
+        assert "maxc --user-agent <user_agent> catalog table describe" in md
 
     def test_query_pending_with_actions(self):
         envelope = Envelope(
@@ -440,7 +440,7 @@ class TestFormatFlag:
 
     def test_format_table(self):
         parser = build_parser()
-        args = parser.parse_args(["--format", "table", "meta", "list-tables"])
+        args = parser.parse_args(["--format", "table", "catalog", "table", "list"])
         assert args.format == "table"
 
     def test_format_default_is_none(self):
@@ -449,7 +449,7 @@ class TestFormatFlag:
         assert args.format is None  # default when not specified
 
 
-from maxc_cli.helpers import classify_sql_error
+from maxc_cli.backends.fe.errors import classify_sql_error
 
 
 class TestEnhancedClassifySqlError:
@@ -485,7 +485,7 @@ class TestConsistency:
     """Verify next_actions and command formatting are consistent."""
 
     def test_next_actions_are_command_strings(self):
-        from maxc_cli.odps_runtime import set_agent_user_agent
+        from maxc_cli.backends.request_context import set_agent_user_agent
 
         user_agent = (
             "AlibabaCloud-Agent-Skills/alibabacloud-maxcompute-cli/"
@@ -511,7 +511,7 @@ class TestConsistency:
             metadata={},
         )
         payload = envelope.to_dict()
-        assert payload["command"] == "meta describe"
+        assert payload["command"] == "catalog table describe"
 
     def test_empty_actions_produces_no_next_actions(self):
         hints = AgentHints(actions=[], warnings=["test"])
@@ -629,7 +629,7 @@ class TestExtractResourceNameRegex:
     """B5 — `_extract_resource_name` should stop at `/`, not capture nested path."""
 
     def test_extracts_just_project_from_qualified_resource(self):
-        from maxc_cli.helpers import _extract_resource_name
+        from maxc_cli.backends.fe.errors import _extract_resource_name
 
         msg = (
             "ODPS-0130013 No permission to access resource "
@@ -638,13 +638,13 @@ class TestExtractResourceNameRegex:
         assert _extract_resource_name(msg, "projects") == "meta"
 
     def test_extracts_table_name_alone(self):
-        from maxc_cli.helpers import _extract_resource_name
+        from maxc_cli.backends.fe.errors import _extract_resource_name
 
         msg = "{acs:odps:*:projects/meta_dev/tables/m_user_log}"
         assert _extract_resource_name(msg, "tables") == "m_user_log"
 
     def test_returns_none_when_no_match(self):
-        from maxc_cli.helpers import _extract_resource_name
+        from maxc_cli.backends.fe.errors import _extract_resource_name
 
         assert _extract_resource_name("some unrelated error", "projects") is None
 
@@ -653,33 +653,33 @@ class TestParseSqlWithHints:
     """B2 + I12 — empty SQL fails fast; multi-statement gets script mode."""
 
     def test_empty_sql_raises_validation_error(self):
-        from maxc_cli.backend.query import _parse_sql_with_hints
+        from maxc_cli.backends.fe.query import _parse_sql_with_hints
         from maxc_cli.exceptions import ValidationError
 
         with pytest.raises(ValidationError, match="empty"):
             _parse_sql_with_hints("")
 
     def test_whitespace_only_sql_raises_validation_error(self):
-        from maxc_cli.backend.query import _parse_sql_with_hints
+        from maxc_cli.backends.fe.query import _parse_sql_with_hints
         from maxc_cli.exceptions import ValidationError
 
         with pytest.raises(ValidationError, match="empty"):
             _parse_sql_with_hints("   \n\t  ")
 
     def test_multi_statement_injects_script_mode(self):
-        from maxc_cli.backend.query import _parse_sql_with_hints
+        from maxc_cli.backends.fe.query import _parse_sql_with_hints
 
         _, hints, _ = _parse_sql_with_hints("SELECT 1; SELECT 2")
         assert hints.get("odps.sql.submit.mode") == "script"
 
     def test_single_statement_does_not_inject_script_mode(self):
-        from maxc_cli.backend.query import _parse_sql_with_hints
+        from maxc_cli.backends.fe.query import _parse_sql_with_hints
 
         _, hints, _ = _parse_sql_with_hints("SELECT 1")
         assert "odps.sql.submit.mode" not in hints
 
     def test_user_provided_script_mode_is_preserved(self):
-        from maxc_cli.backend.query import _parse_sql_with_hints
+        from maxc_cli.backends.fe.query import _parse_sql_with_hints
 
         _, hints, _ = _parse_sql_with_hints(
             "SET odps.sql.submit.mode=non_script; SELECT 1; SELECT 2"
@@ -688,13 +688,13 @@ class TestParseSqlWithHints:
         assert hints["odps.sql.submit.mode"] == "non_script"
 
     def test_trailing_semicolon_is_not_treated_as_multistatement(self):
-        from maxc_cli.backend.query import _parse_sql_with_hints
+        from maxc_cli.backends.fe.query import _parse_sql_with_hints
 
         _, hints, _ = _parse_sql_with_hints("SELECT 1;")
         assert "odps.sql.submit.mode" not in hints
 
     def test_comments_are_not_counted_as_statements(self):
-        from maxc_cli.backend.query import _parse_sql_with_hints
+        from maxc_cli.backends.fe.query import _parse_sql_with_hints
 
         _, hints, _ = _parse_sql_with_hints(
             "-- header;\nSELECT 1; -- trailing comment;"
@@ -762,7 +762,7 @@ def test_agent_context_env_credentials_are_configured_but_not_verified(
     tmp_path, monkeypatch
 ):
     from maxc_cli.app import MaxCApp
-    from maxc_cli.helpers import ODPS_ENV_ALIASES
+    from maxc_cli.auth.settings import ODPS_ENV_ALIASES
 
     config_path = tmp_path / "config.yaml"
     config_path.write_text("{}\n", encoding="utf-8")
@@ -806,6 +806,46 @@ def test_agent_context_never_treats_client_construction_as_network_proof(tmp_pat
     assert envelope.data["auth_status"] == "configured"
     assert envelope.data["backend_reachable"] is None
     assert envelope.data["network_checked"] is False
+
+
+@pytest.mark.parametrize(
+    "region, profile_region", [("cn-chengdu", "cn-hangzhou"), ("cn-hangzhou", "cn-chengdu")]
+)
+def test_agent_context_uses_same_region_as_whoami(tmp_path, monkeypatch, region, profile_region):
+    from maxc_cli.app import MaxCApp
+    from maxc_cli.auth.settings import ODPS_ENV_ALIASES, resolve_odps_settings
+    from maxc_cli.backends.fe.auth import AuthMixin
+
+    for aliases in ODPS_ENV_ALIASES.values():
+        for name in aliases:
+            monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ALIBABA_CLOUD_REGION", profile_region)
+    monkeypatch.setenv("MAXC_CLI_NAME", "aliyun maxc")
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        "auth:\n  provider: access_key\n  project: fixture\n"
+        f"  region_name: {region}\n  endpoint: https://service.{region}.maxcompute.aliyun.com/api\n",
+        encoding="utf-8",
+    )
+    app = MaxCApp(cwd=tmp_path, config_path=config_path, load_backend=False)
+
+    context = app.agent_context().to_dict()["data"]["context"]
+    assert context["region"] == region
+    assert context["network_checked"] is False
+    assert context["backend_reachable"] is None
+
+    from types import SimpleNamespace
+
+    backend = AuthMixin()
+    backend.config = app.config
+    backend.project = app.config.default_project
+    backend.settings, backend.setting_sources, _ = resolve_odps_settings(app.config)
+    backend.client = SimpleNamespace(execute_security_query=lambda *a, **kw: {})
+    backend.resolved_auth = SimpleNamespace()
+    app.backend = backend
+    identity = app.auth_whoami().to_dict()["data"]["identity"]
+    assert identity["region"] == context["region"]
+    assert identity["endpoint"] == f"https://service.{region}.maxcompute.aliyun.com/api"
 
 
 def test_agent_doctor_online_reads_pre_serialization_whoami_identity(
@@ -932,7 +972,7 @@ class TestRenderBriefPreview:
 
     def test_brief_includes_preview_rows(self):
         from maxc_cli.models import Envelope
-        from maxc_cli.output import render_brief
+        from maxc_cli.presentation.rendering import render_brief
 
         envelope = Envelope(
             command="query",
@@ -950,7 +990,7 @@ class TestRenderBriefPreview:
 
     def test_brief_no_rows_no_preview(self):
         from maxc_cli.models import Envelope
-        from maxc_cli.output import render_brief
+        from maxc_cli.presentation.rendering import render_brief
 
         envelope = Envelope(
             command="query",
@@ -981,3 +1021,32 @@ class TestFuzzyCutoff:
         assert _close("xyz_unrelated_table", ["users", "orders", "products"]) == []
         # But genuine close match still works
         assert "users" in _close("user", ["users", "orders"])
+
+
+@pytest.mark.parametrize("settings, maxc_env_region, expected", [
+    ({"auth": {"provider": "access_key", "region_name": "cn-chengdu"}}, None, "cn-chengdu"),
+    ({"auth": {"provider": "access_key"}, "default_region": "cn-chengdu"}, "cn-hangzhou", "cn-chengdu"),
+    ({"auth": {"provider": "access_key"}}, "cn-chengdu", "cn-chengdu"),
+    ({"auth": {"provider": "access_key"}}, None, "cn-hangzhou"),
+])
+def test_maxc_region_wins_over_wrapper_profile(tmp_path, monkeypatch, settings, maxc_env_region, expected):
+    import json
+    from types import SimpleNamespace
+
+    from maxc_cli.app import MaxCApp
+    from maxc_cli.auth.settings import resolve_odps_settings
+    from maxc_cli.workflows.operation_sources import OperationSources
+
+    monkeypatch.setenv("MAXC_CLI_NAME", "aliyun maxc")
+    monkeypatch.setenv("ALIBABA_CLOUD_REGION", "cn-hangzhou")
+    monkeypatch.delenv("MAXCOMPUTE_REGION", raising=False)
+    if maxc_env_region:
+        monkeypatch.setenv("MAXCOMPUTE_REGION", maxc_env_region)
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(json.dumps(settings), encoding="utf-8")
+    app = MaxCApp(cwd=tmp_path, config_path=cfg, load_backend=False)
+    connection, _, _ = resolve_odps_settings(app.config)
+    assert app.config.default_region == connection["region_name"] == expected
+    assert app.agent_context().to_dict()["data"]["context"]["region"] == expected
+    assert OperationSources(SimpleNamespace(settings=connection)).region == expected
+    assert connection["endpoint"] == f"https://service.{expected}.maxcompute.aliyun.com/api"

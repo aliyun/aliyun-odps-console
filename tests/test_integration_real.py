@@ -191,7 +191,7 @@ def _run_query_output_and_finish(
     code, payload, stderr = run_cmd(
         [
             "query",
-            sql,
+            "run", sql,
             "--json",
             "--output",
             str(output_path),
@@ -234,7 +234,7 @@ def _run_query_output_and_finish(
 
 
 def _list_tables_or_skip(run_cmd) -> 'list[dict]':
-    code, payload, stderr = run_cmd(["meta", "list-tables", "--json"])
+    code, payload, stderr = run_cmd(["catalog", "table", "list", "--json"])
     assert code == 0, f"list-tables 失败: {stderr}"
 
     if payload.get("status") == "cache_miss":
@@ -242,10 +242,10 @@ def _list_tables_or_skip(run_cmd) -> 'list[dict]':
             pytest.skip(
                 f"冷缓存需要执行 cache build；如需覆盖此路径，请设置 {ALLOW_CACHE_BUILD_ENV}=1。"
             )
-        build_code, build_payload, build_stderr = run_cmd(["cache", "build", "--json"])
+        build_code, build_payload, build_stderr = run_cmd(["catalog", "cache", "build", "--json"])
         assert build_code == 0, f"cache build 失败: {build_stderr}"
         assert build_payload["status"] in {"success", "partial"}
-        code, payload, stderr = run_cmd(["meta", "list-tables", "--json"])
+        code, payload, stderr = run_cmd(["catalog", "table", "list", "--json"])
         assert code == 0, f"list-tables 失败: {stderr}"
 
     if payload.get("status") != "success":
@@ -265,7 +265,7 @@ def _first_table_name_or_skip(run_cmd) -> 'str':
 
 
 def _describe_table_or_skip(run_cmd, table_name: 'str') -> 'dict':
-    code, payload, stderr = run_cmd(["meta", "describe", table_name, "--json"])
+    code, payload, stderr = run_cmd(["catalog", "table", "describe", table_name, "--json"])
     if code != 0 or payload.get("status") != "success":
         pytest.skip(f"无法获取表结构，跳过测试: {stderr}")
     table = _payload_data(payload).get("table")
@@ -293,8 +293,7 @@ class TestAuth:
 
         code, data, stderr = run_cmd(
             [
-                "auth",
-                "can-i",
+                "permission", "can-i",
                 "--table",
                 test_table,
                 "--operation",
@@ -318,7 +317,7 @@ class TestMeta:
 
     def test_meta_describe(self, run_cmd):
         test_table = _first_table_name_or_skip(run_cmd)
-        code, data, stderr = run_cmd(["meta", "describe", test_table, "--json"])
+        code, data, stderr = run_cmd(["catalog", "table", "describe", test_table, "--json"])
         assert code == 0, f"命令失败: {stderr}"
         assert data["status"] == "success"
         table = _payload_data(data)["table"]
@@ -328,34 +327,34 @@ class TestMeta:
         assert "table_type" in table
 
     def test_meta_search(self, run_cmd):
-        code, data, stderr = run_cmd(["meta", "search", "test", "--json"])
+        code, data, stderr = run_cmd(["catalog", "table", "search", "test", "--json"])
         assert code == 0, f"命令失败: {stderr}"
         assert data["status"] == "success"
         assert "matches" in _payload_data(data)["search"]
 
     def test_meta_search_columns(self, run_cmd):
-        code, data, stderr = run_cmd(["meta", "search-columns", "id", "--json"])
+        code, data, stderr = run_cmd(["catalog", "column", "search", "id", "--json"])
         assert code == 0, f"命令失败: {stderr}"
         assert data["status"] == "success"
         assert "matches" in _payload_data(data)["search"]
 
     def test_meta_partitions(self, run_cmd):
         test_table = _first_table_name_or_skip(run_cmd)
-        code, data, stderr = run_cmd(["meta", "partitions", test_table, "--json"])
+        code, data, stderr = run_cmd(["catalog", "partition", "list", test_table, "--json"])
         assert code == 0, f"命令失败: {stderr}"
         assert data["status"] == "success"
         assert "partitions" in _payload_data(data)
 
     def test_meta_latest_partition(self, run_cmd):
         test_table = _first_table_name_or_skip(run_cmd)
-        code, data, stderr = run_cmd(["meta", "latest-partition", test_table, "--json"])
+        code, data, stderr = run_cmd(["catalog", "partition", "latest", test_table, "--json"])
         assert code == 0, f"命令失败: {stderr}"
         assert data["status"] == "success"
         assert "has_partitions" in _payload_data(data)["partition"]
 
     def test_meta_freshness(self, run_cmd):
         test_table = _first_table_name_or_skip(run_cmd)
-        code, data, stderr = run_cmd(["meta", "freshness", test_table, "--json"])
+        code, data, stderr = run_cmd(["catalog", "table", "freshness", test_table, "--json"])
         assert code == 0, f"命令失败: {stderr}"
         assert data["status"] == "success"
         assert "freshness_status" in _payload_data(data)["freshness"]
@@ -368,7 +367,7 @@ class TestQuery:
         code, data, stderr = run_cmd(
             [
                 "query",
-                "SELECT 1 AS col1, 'test' AS col2",
+                "run", "SELECT 1 AS col1, 'test' AS col2",
                 "--json",
                 "--max-rows",
                 "10",
@@ -395,7 +394,7 @@ class TestQuery:
         assert result["rows"][0]["col1"] == 1
 
     def test_query_cost(self, run_cmd):
-        code, data, stderr = run_cmd(["query", "cost", "SELECT 1 AS col1", "--json"])
+        code, data, stderr = run_cmd(["query","cost", "SELECT 1 AS col1", "--json"])
         assert code == 0, f"命令失败: {stderr}"
         assert data["status"] == "success"
         analysis = _payload_data(data)["analysis"]
@@ -403,7 +402,7 @@ class TestQuery:
         assert "estimated_input_size_bytes" in analysis
 
     def test_query_explain(self, run_cmd):
-        code, data, stderr = run_cmd(["query", "explain", "SELECT 1 AS col1", "--json"])
+        code, data, stderr = run_cmd(["query","explain", "SELECT 1 AS col1", "--json"])
         assert code == 0, f"命令失败: {stderr}"
         assert data["status"] == "success"
         analysis = _payload_data(data)["analysis"]
@@ -413,7 +412,7 @@ class TestQuery:
         code, data, stderr = run_cmd(
             [
                 "query",
-                "SELECT 1 AS id UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5",
+                "run", "SELECT 1 AS id UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5",
                 "--json",
                 "--page-size",
                 "2",
@@ -443,7 +442,7 @@ class TestQuery:
         assert "next_cursor" in pagination
 
     def test_query_dry_run(self, run_cmd):
-        code, data, stderr = run_cmd(["query", "SELECT 1", "--dry-run", "--json"])
+        code, data, stderr = run_cmd(["query", "run", "SELECT 1", "--dry-run", "--json"])
         assert code == 0, f"命令失败: {stderr}"
         assert data["status"] == "success"
         result = _payload_data(data)["result"]
@@ -454,7 +453,7 @@ class TestJob:
     """任务管理相关测试。"""
 
     def test_job_submit_and_status(self, run_cmd):
-        code, submit_data, stderr = run_cmd(["job", "submit", "SELECT 1 AS test_col", "--json"])
+        code, submit_data, stderr = run_cmd(["query","submit", "SELECT 1 AS test_col", "--json"])
         assert code == 0, f"提交失败: {stderr}"
         assert submit_data["status"] in {"pending", "running", "success"}
         assert "job_id" in _payload_data(submit_data)
@@ -468,7 +467,7 @@ class TestJob:
         assert "task_summary" in job
 
     def test_job_wait(self, run_cmd):
-        code, submit_data, _ = run_cmd(["job", "submit", "SELECT 1", "--json"])
+        code, submit_data, _ = run_cmd(["query","submit", "SELECT 1", "--json"])
         assert code == 0
         job_id = _payload_data(submit_data)["job_id"]
 
@@ -477,7 +476,7 @@ class TestJob:
         assert wait_data["status"] in {"success", "failure"}
 
     def test_job_diagnose(self, run_cmd):
-        code, submit_data, _ = run_cmd(["job", "submit", "SELECT 1", "--json"])
+        code, submit_data, _ = run_cmd(["query","submit", "SELECT 1", "--json"])
         assert code == 0
         job_id = _payload_data(submit_data)["job_id"]
 
@@ -495,7 +494,7 @@ class TestJob:
         assert isinstance(_payload_data(data)["jobs"], list)
 
     def test_job_result(self, run_cmd):
-        code, submit_data, _ = run_cmd(["job", "submit", "SELECT 1 AS result_col", "--json"])
+        code, submit_data, _ = run_cmd(["query","submit", "SELECT 1 AS result_col", "--json"])
         assert code == 0, "提交任务失败"
         job_id = _payload_data(submit_data)["job_id"]
 
@@ -509,8 +508,7 @@ class TestJob:
     def test_job_cancel_running(self, run_cmd):
         code, submit_data, _ = run_cmd(
             [
-                "job",
-                "submit",
+                "query","submit",
                 "SELECT COUNT(*) FROM (SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3) t",
                 "--json",
             ]
@@ -632,7 +630,7 @@ class TestCache:
     """缓存相关测试。"""
 
     def test_cache_status(self, run_cmd):
-        code, data, stderr = run_cmd(["cache", "status", "--json"])
+        code, data, stderr = run_cmd(["catalog", "cache", "status", "--json"])
         assert code == 0, f"命令失败: {stderr}"
         assert data["status"] == "success"
         assert "table_count" in _payload_data(data)
@@ -640,16 +638,16 @@ class TestCache:
     def test_cache_build_small(self, run_cmd):
         if not _allow_cache_build():
             pytest.skip(f"该测试会触发整项目 cache build；如需执行，请设置 {ALLOW_CACHE_BUILD_ENV}=1。")
-        run_cmd(["cache", "clear", "--force", "--json"])
+        run_cmd(["catalog", "cache", "clear", "--force", "--json"])
 
-        code, data, stderr = run_cmd(["cache", "build", "--json"])
+        code, data, stderr = run_cmd(["catalog", "cache", "build", "--json"])
         assert code == 0, f"命令失败: {stderr}"
         assert data["status"] in ["success", "partial"]
         assert "cached_tables" in _payload_data(data)
         assert "total_tables" in _payload_data(data)
 
     def test_cache_clear_dry_run(self, run_cmd):
-        code, data, stderr = run_cmd(["cache", "clear", "--json"])
+        code, data, stderr = run_cmd(["catalog", "cache", "clear", "--json"])
         assert code == 0, f"命令失败: {stderr}"
         assert data["status"] == "success"
         payload = _payload_data(data)
@@ -658,7 +656,7 @@ class TestCache:
         assert "would_delete" in payload
 
     def test_cache_clear_force(self, run_cmd):
-        code, data, stderr = run_cmd(["cache", "clear", "--force", "--json"])
+        code, data, stderr = run_cmd(["catalog", "cache", "clear", "--force", "--json"])
         assert code == 0, f"命令失败: {stderr}"
         assert data["status"] == "success"
         payload = _payload_data(data)
@@ -670,13 +668,13 @@ class TestMetaExtended:
     """元数据扩展测试。"""
 
     def test_meta_list_projects(self, run_cmd):
-        code, data, stderr = run_cmd(["meta", "list-projects", "--json"])
+        code, data, stderr = run_cmd(["project", "list", "--json"])
         assert code == 0, f"命令失败: {stderr}"
         assert data["status"] == "success"
         assert isinstance(_payload_data(data)["projects"], list)
 
     def test_meta_list_schemas(self, run_cmd):
-        code, data, stderr = run_cmd(["meta", "list-schemas", "--json"])
+        code, data, stderr = run_cmd(["catalog", "schema", "list", "--json"])
         assert code == 0, f"命令失败: {stderr}"
         assert data["status"] == "success"
         assert isinstance(_payload_data(data)["schemas"], list)
@@ -686,7 +684,7 @@ class TestQueryExtended:
     """查询扩展测试。"""
 
     def test_query_wait_0_mode(self, run_cmd):
-        code, data, stderr = run_cmd(["query", "SELECT 1 AS async_test", "--wait", "0", "--json"])
+        code, data, stderr = run_cmd(["query", "run", "SELECT 1 AS async_test", "--wait", "0", "--json"])
         assert code == 0, f"命令失败: {stderr}"
         assert data["status"] == "pending"
         assert data["metadata"].get("job_id")
@@ -703,7 +701,7 @@ class TestQueryExtended:
         code, data, stderr = run_cmd(
             [
                 "query",
-                "SELECT 1 AS col_a, 'test' AS col_b, 3.14 AS col_c",
+                "run", "SELECT 1 AS col_a, 'test' AS col_b, 3.14 AS col_c",
                 "--json",
                 "--max-rows",
                 "1",
@@ -784,7 +782,7 @@ class TestDataRoundtrip:
 
 def test_real_catalog_list_projects_from_ak_only(require_env: 'dict[str, str]') -> 'None':
     """AK-only catalog list-projects must return >=1 project."""
-    from maxc_cli.catalog_bootstrap import build_bootstrap_odps, list_all_projects
+    from maxc_cli.auth.catalog_bootstrap import build_bootstrap_odps, list_all_projects
 
     odps = build_bootstrap_odps(
         access_id=require_env["ALIBABA_CLOUD_ACCESS_KEY_ID"],

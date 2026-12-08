@@ -1,274 +1,67 @@
-# maxc-cli Architecture
+# MaxC CLI 开发架构
 
-> 代码级架构文档，补充 [design.md](./design.md) 的产品视角。
+本文定义新增命令、业务流程和后端适配器的代码归属。运行中的命令和参数以对应版本的 `agent manifest`、`--help` 为准。[产品设计](design.md) · [Envelope v2](ENVELOPE_SPEC.md) · [制品功能测试](release-e2e.md)
 
-## 1. 模块总览
+## 模块与依赖方向
 
-```
-src/maxc_cli/
-├── __init__.py          # __version__
-├── __main__.py          # python -m maxc_cli
-├── cli.py               # argparse 命令定义 + 实时 agent manifest
-├── app.py               # MaxCApp 业务逻辑
-├── models.py            # Envelope / AgentHints / QueryResult / JobInfo
-├── exceptions.py        # ErrorPayload + 类型化异常层级与稳定错误码
-├── config.py            # MaxCConfig / TableDefinition / YAML 加载
-├── helpers.py           # ODPS 结果转换 / 错误翻译 / profile 构建
-├── auth_providers.py    # OAuth / AK-SK / STS / 外部进程 / 环境变量认证解析
-├── oauth.py             # OAuth Authorization Code + PKCE、刷新与 STS 交换
-├── odps_runtime.py      # ODPS client 创建与 User-Agent 观测标识
-├── cache.py             # LocalCache (SQLite)
-├── store.py             # JobStore（跨进程锁 + 原子写入的 JSON）
-├── output.py            # Rich / 纯文本渲染
-├── audit.py             # 审计日志
-├── utils.py             # extract_table_names / deep_merge / etc.
-│
-├── backend/
-│   ├── __init__.py      # re-export OdpsBackend
-│   ├── odps.py          # OdpsBackend 组合类 (130 行)
-│   ├── query.py         # QueryMixin — execute / cost / explain
-│   ├── job.py           # JobMixin — status / wait / cancel / diagnose
-│   ├── meta.py          # MetaMixin — list / describe / search (client-side)
-│   ├── catalog.py       # CatalogMixin — server-side FTS search (pyodps RestClient, no extra deps)
-│   ├── data.py          # DataMixin — sample / profile / upload / download
-│   └── auth.py          # AuthMixin — whoami / can-i
-│
-└── skills/
-    ├── SKILL.md         # Agent 可读技能文档 (随包安装)
-    ├── references/      # 参考文档子目录
-    └── agents/          # Agent 平台适配模板
+```mermaid
+flowchart TB
+    Entry["aliyun maxc / maxc"] --> CLI["cli.py · 入口、写入许可与分派"]
+    CLI --> Commands["commands/ · 每个一级命令独立注册"]
+    CLI -.-> Bootstrap["bootstrap.py · 按调用组装依赖"]
+    Commands --> Presentation["presentation/ · 帮助、manifest 与输出"]
+    Commands --> Workflows["workflows/ · 业务流程与选路"]
+    Bootstrap -. "注入连接与状态" .-> Workflows
+    Workflows --> FE["FE"]
+    Workflows --> Tunnel["Tunnel"]
+    Workflows --> Catalog["Catalog"]
+    Workflows --> POP["MaxCompute POP"]
+    Workflows --> BSS["BSS"]
+    Workflows --> MCP["MaxAgent MCP"]
+    Workflows --> SQL["sql/ · 语句分析与执行规则"]
+    Workflows --> Local["state/ · 缓存、回执、审计和文件操作"]
+    Bootstrap --> Auth["auth/ · 认证与连接设置"]
 ```
 
-## 2. 三层架构
+实线表示调用或契约生成，虚线表示依赖组装。`app.py` 将业务操作绑定到一次调用的配置、连接和本地状态，`bootstrap.py` 组装各后端。
 
-```
-┌───────────────────────────────────────────────────────────────┐
-│  CLI Layer — cli.py                                          │
-│  argparse 定义子命令、参数解析、help 文本                      │
-│  调用 MaxCApp 方法 → 拿到 Envelope → output.py 渲染输出        │
-│  不含业务逻辑                                                 │
-└────────────────────────┬──────────────────────────────────────┘
-                         │ 调用 MaxCApp 方法
-┌────────────────────────▼──────────────────────────────────────┐
-│  Application Layer — app.py (MaxCApp)                         │
-│  • 负责用例编排与 Envelope 组装                                 │
-│  • 管理 backend 生命周期 (lazy init + _should_load_backend)    │
-│  • 组装 Envelope (data + metadata + agent_hints)              │
-│  • 错误捕获 → ErrorPayload → 结构化错误 Envelope              │
-│  • 缓存策略 / 分页 / 远程任务提交                              │
-└────────────────────────┬──────────────────────────────────────┘
-                         │ 调用 backend 方法
-┌────────────────────────▼──────────────────────────────────────┐
-│  Backend Layer — backend/*.py (OdpsBackend)                   │
-│  • OdpsBackend = QueryMixin + JobMixin                        │
-│                  + MetaMixin + DataMixin + AuthMixin           │
-│  • 每个 Mixin 对应一个 ODPS 领域                               │
-│  • 纯 pyodps 调用封装，不含 CLI 逻辑                           │
-│  • 方法签名含完整 docstring (Args/Returns/Raises/Limitations)  │
-└────────────────────────┬──────────────────────────────────────┘
-                         │ pyodps SDK
-                    ┌────▼────┐
-                    │  ODPS   │
-                    └─────────┘
-```
+| 位置 | 负责 | 开发约定 |
+| --- | --- | --- |
+| `cli.py` / `bootstrap.py` | 进程入口、全局参数、命令分派、通用写入许可、错误出口和依赖组装 | 根据命令分支按需构造连接。`--help`、`agent manifest` 和 `agent context` 可以在无凭证、无远端连接时完成。 |
+| `commands/<一级命令>.py` 或 `commands/<一级命令>/` | 命令分组、参数、别名、handler、认证要求、副作用和输出约定 | parser、manifest 和运行时许可使用同一份命令定义。父节点先于叶子注册，读写入口独立登记。 |
+| `workflows/<业务能力>` | 操作校验、后端选择、流程编排、分页、续查、回执与重试 | 使用具名的业务操作，显式传递项目、Schema、地域、来源或必要的回执。`query` 和 `query submit` 可共享提交与 SQL 安全策略。 |
+| `backends/<协议>` | SDK 或 HTTP、签名、endpoint、请求和响应转换 | FE、Tunnel、Catalog、MaxCompute POP、BSS、MaxAgent MCP 分别维护。可复用签名传输。适配器的依赖限于客户端、协议工具和请求/结果类型。 |
+| `presentation/` | manifest、Envelope v2、终端格式、CSV/NDJSON、Job 流与文件输出 | 业务返回结果或错误与来源，由呈现模块序列化。保留各命令的退出码、stdout/stderr 和原子文件行为。 |
+| `auth/` 与 `config.py` | 认证流程、连接设置、配置加载 | 复用凭证来源优先级和现有请求作用域。 |
+| `sql/` | SQL 输入、语句分析、执行规则和提示项 | `query`、`query submit` 和 FE 适配器共享同一套 SQL 规则。 |
+| `contracts/` | 分区、游标、协议值和请求结构 | 生产者和消费者直接使用具名模块，共用与协议无关的数据规则。 |
+| `state/` | 缓存、作业上下文、审计、文件权限和原子发布 | 沿用状态锁、路径校验与权限约定。 |
+| `runtime/` | CLI 调用上下文、受管 Shell 和遥测 | 进程级逻辑以可脱离业务执行的模块维护。 |
 
-## 3. 核心数据流
+`src/maxc_cli/` 顶层放入口、依赖组装、共享模型、异常类型和配置加载。通用实现以调用方共享的职责命名，例如语句判定放在 `sql/statements.py`，游标在 `contracts/pagination.py`，PyODPS 错误转换在 `backends/fe/errors.py`，传输文件安全和 CSV 编解码分别在 `state/files.py` 与 `backends/tunnel/csv_codec.py`。
 
-### 3.1 正常执行
+在 `commands/` 中按一级命令定位 `agent`、`auth`、`billing`、`data`、`job`、`knowledge`、`mcp`、`meta`、`query`、`quota`、`schedule`、`semantic`、`session`、`storage`。有多个独立职责时使用包，小命令组使用单个文件。每个一级命令由组合入口显式登记。
 
-```
-用户/Agent
-    │
-    ▼
-maxc query "SELECT ..." --json
-    │
-    ▼ cli.py: parse args → call app.query(sql, ...)
-    │
-    ▼ app.py: validate → backend.execute_query()
-    │
-    ▼ backend/query.py: pyodps execute_sql + wait_for_success
-    │
-    ▼ app.py: build Envelope (rows, schema, agent_hints)
-    │
-    ▼ output.py: json.dumps(envelope.to_dict())
-    │
-    ▼ stdout (JSON)
-```
+## 新增或修改命令
 
-### 3.2 错误执行
+1. **确定命令契约。** 在一级命令模块内登记路径、参数、别名和 handler。定义每个可观察分支的认证、联网要求、输出和副作用。对 `--dry-run` 等条件分支，manifest 与运行时从同一份条件取值。保持 argparse 的 `allow_abbrev=False`。在注册处通过 `maxc_contract` 绑定 `CommandContract`；`job diagnose` 展示了同一命令的副作用与运行许可怎样登记。
+2. **补功能测试。** 通过真实 CLI 子进程检查帮助、manifest、退出码、stdout/stderr 和结果。用现有回环夹具观察请求和回执。涉及写入时，至少覆盖缺少许可时零写请求、获准写入的目标与来源、可用时的读回；诊断、作业等可恢复流程覆盖沿原 ID 续查。先让新行为用例失败，再写足以通过的实现。纯重构先固定并通过基线行为测试。
+3. **实现业务流程与协议调用。** 命令层把参数转换为业务请求。业务层负责作用域、选路、精确确认和重试语义。适配器解析协议，返回结果、错误、来源和请求 ID。远端变更发出后，继续沿原 ID 或目标读回。
+4. **同步可发现性。** 更新适用的命令示例、随包 Skill 和契约测试。确认真实 `--help`、manifest 与实际行为一致。对已有命令，核对原有参数、错误码和机器输出合同；有意改变用户行为时在变更说明中逐项列出。
+5. **跑候选验收。** 执行开发指引的源码检查，用独立安装的 wheel 或冻结二进制运行全命令 FT。对认证、选路和真实协议行为补目标环境回归，并记录证据。[开发指引](../CLAUDE.md) · [制品功能测试](release-e2e.md)
 
-```
-pyodps raises OdpsError
-    │
-    ▼ backend: translate_odps_error() → MaxCError 子类
-    │
-    ▼ app.py: except MaxCError → error.to_payload()
-    │
-    ▼ ErrorPayload(code, message, suggestion, recoverable, recovery_steps)
-    │
-    ▼ Envelope(status="failure", error=ErrorPayload.to_dict())
-    │
-    ▼ output.py → stdout (JSON；人类可读错误使用 stderr)
-```
+### 用例归属
 
-## 4. 关键类
+| 命令 | 业务决策 | 可以观察的结果 |
+| --- | --- | --- |
+| `quota plan effective` | 根据已解析的地域和配额标识读取生效计划 | 独立读入口与原有 POP Action。 |
+| `job diagnose` | 区分触发和续查，沿原项目、实例与诊断 ID 恢复 | 触发一次，已取得 ID 后只发续查请求。 |
+| `project properties update` | 根据请求字段和权限决定 FE 或 POP 路径 | 同一请求作用域，许可拒绝时零写入，获准时有来源回执。 |
+| `data download` | 选择表、分区和文件覆盖策略 | Tunnel 数据、输出内容、失败时的文件状态。 |
 
-### 4.1 Envelope (models.py)
+## 配置、输出与验证
 
-```python
-@dataclass
-class Envelope:
-    command: str           # "query", "meta.describe", etc.
-    status: str            # top-level: success, pending, or failure
-    data: dict             # 命令结果
-    metadata: dict         # job_id, elapsed_ms, project, etc.
-    agent_hints: AgentHints
-    error: dict | None     # ErrorPayload.to_dict()
-    version: str
-```
-
-所有命令返回统一的 Envelope 结构，保证 Agent 解析一致。
-
-### 4.2 MaxCApp (app.py)
-
-```python
-class MaxCApp:
-    # 生命周期
-    __init__(config)       # 加载配置，不初始化 backend
-    _ensure_backend()      # lazy init OdpsBackend (首次需要时)
-    _should_load_backend   # 白名单：auth.login/session/agent.* 免加载
-
-    # 核心业务方法 (50+)
-    query(sql, ...)        → Envelope
-    job_status(job_id)     → Envelope
-    meta_describe(table)   → Envelope
-    agent_context()        → Envelope  # 严格本地上下文，不访问网络
-    agent_doctor(online)   → Envelope  # 本地检查 + 可选在线身份探测
-    agent_manifest()       → Envelope  # 从实时 parser 生成命令契约
-    agent_skill()          → Envelope
-    ...
-```
-
-### 4.3 OdpsBackend (backend/odps.py)
-
-```python
-class OdpsBackend(JobMixin, MetaMixin, DataMixin, AuthMixin):
-    """MaxCompute backend — pyodps 封装层"""
-    supports_remote_jobs = True
-
-    # JobMixin 继承 QueryMixin (submit → wait → fetch)
-```
-
-### 4.4 ErrorPayload (exceptions.py)
-
-```python
-@dataclass
-class ErrorPayload:
-    code: str              # "PERMISSION_DENIED", "JOB_TIMEOUT", etc.
-    message: str
-    suggestion: str | None
-    recoverable: bool
-    recovery_steps: list[str]  # Agent 可执行的恢复命令列表
-```
-
-## 5. Backend 初始化策略
-
-maxc-cli 使用 **延迟初始化** 策略：
-
-1. `MaxCApp.__init__()` 只加载配置，**不**连接 ODPS
-2. 首次调用需要 backend 的方法时，`_ensure_backend()` 初始化 `OdpsBackend`
-3. 白名单 `_should_load_backend` 中的命令**跳过** backend 加载：
-   - `auth.login`, `auth.login-external`
-   - `session.set/show/unset`
-   - `agent.context/manifest/skill` 与 Skill 生命周期命令
-
-这确保了未认证用户也能获取帮助、查看 Skill、读取实时 manifest 和检查本地
-配置。`agent context` 不证明远端可达；在线门禁是
-`agent doctor --online`。
-
-## 6. 缓存架构
-
-```python
-class LocalCache:  # cache.py (662 行)
-    # SQLite 存储，位于 ~/.maxc/cache/
-    # 三类缓存表：
-    #   table_metadata   — 元数据搜索加速
-    #   table_semantic   — NL2SQL 语义描述 (FTS5)
-    #   query_sessions   — 分页查询复用
-```
-
-缓存由 `cache build` 命令构建，`meta search` 等命令优先查缓存。
-缓存失效策略基于 TTL + 手动 `cache clear`。
-
-## 7. 认证流程
-
-```
-aliyun maxc auth login --oauth
-    │
-    ▼ oauth.py: Authorization Code + PKCE
-    │   1. CLI 主机 127.0.0.1 启动 loopback callback
-    │   2. 浏览器完成用户授权（--no-browser 只禁止自动打开）
-    │   3. OAuth token 交换临时 STS
-    │   4. 后续调用自动刷新 token / STS
-    │
-    ▼ persist_login_config() → ~/.maxc/config.yaml
-    │
-    ▼ 后续命令自动读取已保存的配置
-```
-
-公共云交互式认证优先 OAuth。已有 Alibaba Cloud CLI profile、环境变量、STS
-或外部凭证进程时先验证现有身份；直接 AK/SK 是兼容路径，不是默认推荐。
-`--no-browser` 不改变 loopback 回调，也不是 device-code/headless flow；SSH
-场景需要端口转发或 CLI 同机浏览器。外部凭证进程只允许来自可信用户级配置或
-用户显式指定的 `--config`，按 executable + argv 执行且不经过 shell；自动
-发现的 workspace 配置不能定义 `auth`。
-
-## 8. Agent 集成点
-
-| 集成方式 | 路径 | 说明 |
-|---------|------|------|
-| SKILL.md | `src/maxc_cli/skills/SKILL.md` | Skill 名为 `alibabacloud-maxcompute-cli`，随包安装 |
-| `maxc agent skill` | CLI 命令 | 返回 SKILL.md 路径 + 元数据 |
-| `agent context` | CLI 命令 | 本地版本、配置和能力摘要，不访问网络 |
-| `agent manifest` | CLI 命令 | 从实时 parser 输出命令、参数与副作用清单 |
-| `agent doctor --online` | CLI 命令 | 验证认证与后端可达性 |
-| agent_hints | 每个 Envelope | `actions[]` 为权威结构；`next_actions` 只保留可执行、Agent 可运行且无需确认的兼容命令 |
-| recovery_steps | ErrorPayload | 错误时提供可执行的恢复步骤 |
-| agent skill install | CLI 命令 | 注册 SKILL 到各 Agent 平台目录 |
-
-## 9. 测试分层 (规划)
-
-| 层级 | 标记 | 依赖 | 示例 |
-|------|------|------|------|
-| Unit | `@pytest.mark.unit` | 无外部依赖 | Envelope 构造、config 解析 |
-| Integration | `@pytest.mark.integration` | ODPS 连接 | execute_query、list_tables |
-| E2E | `@pytest.mark.e2e` | 完整 CLI | `maxc meta search` 子进程 |
-
-详见 [tests/TEST.md](./tests/TEST.md)。
-
-## 10. 依赖关系图
-
-```
-cli.py ──→ app.py ──→ backend/*.py ──→ pyodps
-  │           │            │
-  │           ├──→ config.py
-  │           ├──→ models.py (Envelope)
-  │           ├──→ exceptions.py (ErrorPayload)
-  │           ├──→ cache.py (LocalCache)
-  │           ├──→ store.py (JobStore)
-  │           ├──→ helpers.py
-  │           └──→ auth_providers.py
-  │
-  └──→ output.py (渲染)
-```
-
-## 11. 版本与发布
-
-- 版本定义: `src/maxc_cli/__init__.py` → `__version__`
-- 包数据: `setup.py` 中 `package_data` 包含 `skills/**/*`
-- Python 独立发行版要求 **Python 3.9+**。
-- 公共云首选 **Alibaba Cloud CLI 3.3.19+** 的 `aliyun maxc` 入口。
-- 包装层执行 `agent context` 或离线 `agent doctor` 时只读取本地 profile
-  元数据，并通过 `ALIBABA_CLOUD_MAXC_PROFILE_CONFIGURED=1` 传递非敏感就绪提示；
-  不解析或注入 AK/SK/STS。在线检查和远端命令才解析实际凭据。
-- 当前版本以 `src/maxc_cli/__init__.py` 为准，不在本文重复硬编码。
+- 认证沿用配置解析和身份提供器。显式选择的配置可以携带认证设置。自动发现的工作区配置只负责项目行为。OAuth 使用 Authorization Code + PKCE 和回环回调，`--no-browser` 控制自动开浏览器。凭证进程按 argv 执行。`agent doctor --online` 提供在线就绪证据。
+- 缓存和作业上下文分别由 `LocalCache`、`JobStore` 管理。保留延迟创建、锁、文件权限和原子更新。诊断与 SQL 续查复用原项目、地域和回执。
+- 普通 JSON 响应遵循 Envelope v2。CSV/NDJSON 记录输出和 Job 流使用各自的格式。Agent 优先使用结构化 `agent_hints.actions`。随包 Skill 位于 `src/maxc_cli/skills/`。
+- 源码最低支持 Python 3.9。回环 FT 使用隔离配置、合成凭证、MaxCompute Emulator 和协议夹具。实服证据单独记录环境、命令、请求 ID 与读回结果。制品的构建、测试和发布分别验收。[用户运行指引](../AGENTS.md) · [开发指引](../CLAUDE.md) · [版本发布验收](release-e2e.md)

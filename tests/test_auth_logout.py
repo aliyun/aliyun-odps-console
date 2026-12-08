@@ -12,10 +12,7 @@ import pytest
 import yaml
 
 from maxc_cli.app import MaxCApp
-from maxc_cli.auth_continuation import (
-    load_auth_continuation,
-    save_auth_continuation,
-)
+from maxc_cli.auth.continuation import load_auth_continuation, save_auth_continuation
 from maxc_cli.cli import run
 from maxc_cli.exceptions import ValidationError
 

@@ -51,7 +51,7 @@ export MAXC_INTEGRATION_TABLE=your_table
 export MAXC_INTEGRATION_ALLOW_CACHE_BUILD=1
 ```
 
-真实集成测试会在临时目录里使用独立的 `state_dir` 和 `cache_dir`。默认不会偷偷触发整项目 `cache build`；只有显式设置 `MAXC_INTEGRATION_ALLOW_CACHE_BUILD=1` 时，才会覆盖冷缓存路径。
+真实集成测试会在临时目录里使用独立的 `state_dir` 和 `cache_dir`。默认不会偷偷触发整项目 `meta cache build`；只有显式设置 `MAXC_INTEGRATION_ALLOW_CACHE_BUILD=1` 时，才会覆盖冷缓存路径。
 
 ## 运行建议
 
@@ -72,5 +72,19 @@ PYTHONPATH=src python -m pytest tests/ -v
 - 规范化 JSON envelope
 - 认证 bootstrap 与 whoami 语义
 - query / job / meta / data / diff / cache 主路径
-- `cache build --json` 的单 envelope + `stderr` 进度行为
+- `meta cache build --json` 的单 envelope + `stderr` 进度行为
 - 真实 MaxCompute 只读操作和 session/cache 集成
+
+### 3. FE 和 Tunnel 原生 Ops E2E
+
+在可创建并清理临时对象的测试项目中，使用已注入的 `ALIBABA_CLOUD_*`、`MAXCOMPUTE_PROJECT` 和 `MAXCOMPUTE_ENDPOINT` 运行：
+
+```bash
+MAXC_NATIVE_OPS_E2E=1 python -m pytest -o addopts= -q --tb=short tests/test_native_ops_service_e2e.py
+```
+
+测试以子进程调用 MaxC，使用独立配置和唯一的临时对象名，删除夹具后重新检查对象是否存在。建议在二层项目、已启用存储分层的项目和三层项目分别运行。用 `-k 'storage_tier or lifecycle'` 或 `-k create_schema` 选择相应功能。需要强制验收存储分层写入时，设置 `MAXC_E2E_REQUIRE_STORAGE_TIER=1`。
+
+项目描述和现有属性的写入测试需要显式设置 `MAXC_E2E_DESCRIPTION_PROJECT`，值必须与获准修改的 `MAXCOMPUTE_PROJECT` 完全相同。描述测试会恢复原值，属性测试提交原有值并回读。其他测试只创建临时对象。
+
+跨项目 Package 测试需要 `MAXC_E2E_PACKAGE_TARGET_PROJECT` 指向第二个获准测试项目。测试中的授权和安装只针对临时 Package，并在用例结束后清理。

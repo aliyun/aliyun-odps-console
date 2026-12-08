@@ -1,0 +1,3891 @@
+{
+  "cross_region_replication_create": {
+    "additionalProperties": false,
+    "properties": {
+      "project_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "backup_region": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "acknowledge_cost_and_replication": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "project_name",
+      "backup_region",
+      "acknowledge_cost_and_replication"
+    ],
+    "type": "object"
+  },
+  "cross_region_replication_delete": {
+    "additionalProperties": false,
+    "properties": {
+      "project_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "confirm_project_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_name",
+      "confirm_project_name"
+    ],
+    "type": "object"
+  },
+  "disaster_recovery_create": {
+    "additionalProperties": false,
+    "properties": {
+      "project_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "acknowledge_resource_change": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "project_name",
+      "acknowledge_resource_change"
+    ],
+    "type": "object"
+  },
+  "disaster_recovery_delete": {
+    "additionalProperties": false,
+    "properties": {
+      "project_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "confirm_project_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_name",
+      "confirm_project_name"
+    ],
+    "type": "object"
+  },
+  "maxagent_time_task_create": {
+    "additionalProperties": false,
+    "properties": {
+      "agent_type": {
+        "const": "MaxAgent-Ops"
+      },
+      "status": {
+        "anyOf": [
+          {
+            "enum": [
+              "enable",
+              "disable"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "task_name": {
+        "anyOf": [
+          {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "trigger_time": {
+        "anyOf": [
+          {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "template_id": {
+        "anyOf": [
+          {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "push_type": {
+        "anyOf": [
+          {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "task_content": {
+        "anyOf": [
+          {
+            "maxLength": 65536,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "push_config": {
+        "anyOf": [
+          {
+            "additionalProperties": true,
+            "maxProperties": 100,
+            "type": "object"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "ext_info": {
+        "anyOf": [
+          {
+            "maxLength": 16384,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "type": "object"
+  },
+  "maxagent_time_task_delete": {
+    "additionalProperties": false,
+    "type": "object",
+    "properties": {
+      "task_id": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,128}$"
+      },
+      "confirm_task_id": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,128}$"
+      }
+    },
+    "required": [
+      "task_id",
+      "confirm_task_id"
+    ]
+  },
+  "maxagent_time_task_trigger": {
+    "additionalProperties": false,
+    "type": "object",
+    "properties": {
+      "task_id": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,128}$"
+      },
+      "confirm_task_id": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,128}$"
+      }
+    },
+    "required": [
+      "task_id",
+      "confirm_task_id"
+    ]
+  },
+  "maxagent_time_task_update": {
+    "additionalProperties": false,
+    "properties": {
+      "agent_type": {
+        "const": "MaxAgent-Ops"
+      },
+      "status": {
+        "anyOf": [
+          {
+            "enum": [
+              "enable",
+              "disable"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "task_name": {
+        "anyOf": [
+          {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "trigger_time": {
+        "anyOf": [
+          {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "template_id": {
+        "anyOf": [
+          {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "push_type": {
+        "anyOf": [
+          {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "task_content": {
+        "anyOf": [
+          {
+            "maxLength": 65536,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "push_config": {
+        "anyOf": [
+          {
+            "additionalProperties": true,
+            "maxProperties": 100,
+            "type": "object"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "ext_info": {
+        "anyOf": [
+          {
+            "maxLength": 16384,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "task_id": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "task_id"
+    ],
+    "type": "object"
+  },
+  "network_link_create": {
+    "additionalProperties": false,
+    "properties": {
+      "network_link_name": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": {
+        "const": "PASSTHROUGH",
+        "type": "string"
+      },
+      "vpc_id": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "vswitch_id": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "security_group_id": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "network_link_name",
+      "vpc_id",
+      "vswitch_id",
+      "security_group_id"
+    ],
+    "type": "object"
+  },
+  "network_link_delete": {
+    "additionalProperties": false,
+    "properties": {
+      "network_link_name": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "confirm_network_link_name": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "network_link_name",
+      "confirm_network_link_name"
+    ],
+    "type": "object"
+  },
+  "project_create": {
+    "$defs": {
+      "ProjectEncryptionParams": {
+        "additionalProperties": false,
+        "properties": {
+          "enable": {
+            "type": "boolean"
+          },
+          "algorithm": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "key": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enable"
+        ],
+        "type": "object"
+      },
+      "ProjectMutablePropertiesParams": {
+        "additionalProperties": false,
+        "properties": {
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retention_days": {
+            "anyOf": [
+              {
+                "maximum": 36500,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "allow_full_scan": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type_system": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enable_decimal_2": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sql_metering_max": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "table_lifecycle": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ProjectTableLifecycleParams"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "encryption": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ProjectEncryptionParams"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tunnel_quota": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enable_tunnel_quota_route": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fdc_quota": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enable_tiered_storage": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enable_dr": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "ProjectTableLifecycleParams": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "value"
+        ],
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "project_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "default_quota": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "comment": {
+        "anyOf": [
+          {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "product_type": {
+        "anyOf": [
+          {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "properties": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ProjectMutablePropertiesParams"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "project_name",
+      "default_quota"
+    ],
+    "type": "object"
+  },
+  "project_create_package": {
+    "$defs": {
+      "PackageResourceItem": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "schema_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "actions": {
+            "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "PackageResources": {
+        "additionalProperties": false,
+        "properties": {
+          "table": {
+            "items": {
+              "$ref": "#/$defs/PackageResourceItem"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "resource": {
+            "items": {
+              "$ref": "#/$defs/PackageResourceItem"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "function": {
+            "items": {
+              "$ref": "#/$defs/PackageResourceItem"
+            },
+            "maxItems": 100,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "project_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+        "type": "string"
+      },
+      "package_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+        "type": "string"
+      },
+      "is_install": {
+        "type": "boolean"
+      },
+      "resource_list": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PackageResources"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "project_name",
+      "package_name"
+    ],
+    "type": "object"
+  },
+  "project_create_role": {
+    "$defs": {
+      "RoleAclInput": {
+        "additionalProperties": false,
+        "properties": {
+          "table": {
+            "items": {
+              "$ref": "#/$defs/RoleAclItem"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "resource": {
+            "items": {
+              "$ref": "#/$defs/RoleAclItem"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "function": {
+            "items": {
+              "$ref": "#/$defs/RoleAclItem"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "package": {
+            "items": {
+              "$ref": "#/$defs/RoleAclItem"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "project": {
+            "items": {
+              "$ref": "#/$defs/RoleAclItem"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "instance": {
+            "items": {
+              "$ref": "#/$defs/RoleAclItem"
+            },
+            "maxItems": 100,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "RoleAclItem": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "schema_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "actions": {
+            "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "actions"
+        ],
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "project_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+        "type": "string"
+      },
+      "role_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+        "type": "string"
+      },
+      "role_type": {
+        "anyOf": [
+          {
+            "enum": [
+              "admin",
+              "resource"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "policy": {
+        "anyOf": [
+          {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "acl": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/RoleAclInput"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "project_name",
+      "role_name"
+    ],
+    "type": "object"
+  },
+  "project_create_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "project_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+        "type": "string"
+      },
+      "schema_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+        "type": "string"
+      },
+      "comment": {
+        "anyOf": [
+          {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "project_name",
+      "schema_name"
+    ],
+    "type": "object"
+  },
+  "project_set_table_storage_tier": {
+    "$defs": {
+      "StorageTierItem": {
+        "additionalProperties": false,
+        "properties": {
+          "table_name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+            "type": "string"
+          },
+          "schema_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "partition_spec": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "storage_tier": {
+            "enum": [
+              "standard",
+              "lowfrequency",
+              "longterm"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "table_name",
+          "storage_tier"
+        ],
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "project_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+        "type": "string"
+      },
+      "items": {
+        "items": {
+          "$ref": "#/$defs/StorageTierItem"
+        },
+        "maxItems": 200,
+        "minItems": 1,
+        "type": "array"
+      }
+    },
+    "required": [
+      "project_name",
+      "items"
+    ],
+    "type": "object"
+  },
+  "project_update_default_quota": {
+    "additionalProperties": false,
+    "properties": {
+      "project_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "quota_nickname": {
+        "maxLength": 256,
+        "minLength": 1,
+        "pattern": "^[^#]+$",
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_name",
+      "quota_nickname"
+    ],
+    "type": "object"
+  },
+  "project_update_description": {
+    "additionalProperties": false,
+    "type": "object",
+    "properties": {
+      "project_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "comment": {
+        "type": "string",
+        "maxLength": 2048
+      }
+    },
+    "required": [
+      "project_name",
+      "comment"
+    ]
+  },
+  "project_update_ip_white_list": {
+    "additionalProperties": false,
+    "properties": {
+      "project_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "ip_list": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "vpc_ip_list": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "acknowledge_wide_public_cidr_risk": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "project_name"
+    ],
+    "type": "object"
+  },
+  "project_update_outbound_internet_address": {
+    "additionalProperties": false,
+    "properties": {
+      "project_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+        "type": "string"
+      },
+      "old_address_list": {
+        "items": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "maxItems": 200,
+        "type": "array"
+      },
+      "new_address_list": {
+        "items": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "maxItems": 200,
+        "type": "array"
+      }
+    },
+    "required": [
+      "project_name",
+      "old_address_list",
+      "new_address_list"
+    ],
+    "type": "object"
+  },
+  "project_update_package": {
+    "$defs": {
+      "PackageAllowedProject": {
+        "additionalProperties": false,
+        "properties": {
+          "project_name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 10,
+                "pattern": "^[0-9]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "project_name"
+        ],
+        "type": "object"
+      },
+      "PackageChange": {
+        "additionalProperties": false,
+        "properties": {
+          "resource_list": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PackageResources"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "allowed_project_list": {
+            "items": {
+              "$ref": "#/$defs/PackageAllowedProject"
+            },
+            "maxItems": 100,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "PackageResourceItem": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "schema_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "actions": {
+            "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "PackageResources": {
+        "additionalProperties": false,
+        "properties": {
+          "table": {
+            "items": {
+              "$ref": "#/$defs/PackageResourceItem"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "resource": {
+            "items": {
+              "$ref": "#/$defs/PackageResourceItem"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "function": {
+            "items": {
+              "$ref": "#/$defs/PackageResourceItem"
+            },
+            "maxItems": 100,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "project_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+        "type": "string"
+      },
+      "package_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+        "type": "string"
+      },
+      "add": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PackageChange"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "remove": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PackageChange"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "project_name",
+      "package_name"
+    ],
+    "type": "object"
+  },
+  "project_update_properties": {
+    "additionalProperties": false,
+    "properties": {
+      "project_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "properties": {
+        "type": "object",
+        "patternProperties": {
+          "^[^\\s\\x00-\\x1f\\x7f]+$": {
+            "type": "string"
+          }
+        },
+        "propertyNames": {
+          "minLength": 1
+        },
+        "minProperties": 1
+      },
+      "settings": {
+        "$ref": "#/$defs/ProjectMutablePropertiesParams",
+        "minProperties": 1
+      }
+    },
+    "required": [
+      "project_name"
+    ],
+    "type": "object",
+    "$defs": {
+      "ProjectEncryptionParams": {
+        "additionalProperties": false,
+        "properties": {
+          "enable": {
+            "type": "boolean"
+          },
+          "algorithm": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "key": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enable"
+        ],
+        "type": "object"
+      },
+      "ProjectMutablePropertiesParams": {
+        "additionalProperties": false,
+        "properties": {
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retention_days": {
+            "anyOf": [
+              {
+                "maximum": 36500,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "allow_full_scan": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type_system": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enable_decimal_2": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sql_metering_max": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "table_lifecycle": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ProjectTableLifecycleParams"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "encryption": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ProjectEncryptionParams"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tunnel_quota": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enable_tunnel_quota_route": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fdc_quota": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enable_tiered_storage": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enable_dr": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "ProjectTableLifecycleParams": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "value"
+        ],
+        "type": "object"
+      }
+    },
+    "oneOf": [
+      {
+        "required": [
+          "properties"
+        ]
+      },
+      {
+        "required": [
+          "settings"
+        ]
+      }
+    ]
+  },
+  "project_update_role": {
+    "$defs": {
+      "RoleAclInput": {
+        "additionalProperties": false,
+        "properties": {
+          "table": {
+            "items": {
+              "$ref": "#/$defs/RoleAclItem"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "resource": {
+            "items": {
+              "$ref": "#/$defs/RoleAclItem"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "function": {
+            "items": {
+              "$ref": "#/$defs/RoleAclItem"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "package": {
+            "items": {
+              "$ref": "#/$defs/RoleAclItem"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "project": {
+            "items": {
+              "$ref": "#/$defs/RoleAclItem"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "instance": {
+            "items": {
+              "$ref": "#/$defs/RoleAclItem"
+            },
+            "maxItems": 100,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "RoleAclItem": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "schema_name": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "actions": {
+            "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "actions"
+        ],
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "project_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+        "type": "string"
+      },
+      "role_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+        "type": "string"
+      },
+      "policy": {
+        "anyOf": [
+          {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "clear_policy": {
+        "type": "boolean"
+      },
+      "grant_acl": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/RoleAclInput"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "revoke_acl": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/RoleAclInput"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "project_name",
+      "role_name"
+    ],
+    "type": "object"
+  },
+  "project_update_security": {
+    "additionalProperties": false,
+    "properties": {
+      "project_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "using_acl": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "using_policy": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "object_creator_has_access_permission": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "object_creator_has_grant_permission": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "label_security": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "enable_download_privilege": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "enable_namespace_privilege": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "project_protection_enabled": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "project_protection_exception_policy": {
+        "anyOf": [
+          {
+            "maxLength": 16384,
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "enable_tenant_resource_access_control": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "enable_ram_resource_access_control": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "project_name"
+    ],
+    "type": "object"
+  },
+  "project_update_status": {
+    "additionalProperties": false,
+    "properties": {
+      "project_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "status": {
+        "enum": [
+          "available",
+          "frozen"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_name",
+      "status"
+    ],
+    "type": "object"
+  },
+  "project_update_table_lifecycle": {
+    "$defs": {
+      "LifecycleConditions": {
+        "additionalProperties": false,
+        "properties": {
+          "days_after_last_modification_greater_than": {
+            "anyOf": [
+              {
+                "maximum": 2147483647,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "days_after_last_access_greater_than": {
+            "anyOf": [
+              {
+                "maximum": 2147483647,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "days_after_last_tier_modification_greater_than": {
+            "anyOf": [
+              {
+                "maximum": 2147483647,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "project_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+        "type": "string"
+      },
+      "table_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+        "type": "string"
+      },
+      "schema_name": {
+        "anyOf": [
+          {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "tier_to_longterm": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/LifecycleConditions"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "tier_to_low_frequency": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/LifecycleConditions"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "project_name",
+      "table_name"
+    ],
+    "type": "object"
+  },
+  "project_update_tenant_role": {
+    "additionalProperties": false,
+    "properties": {
+      "project_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+        "type": "string"
+      },
+      "role_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+        "type": "string"
+      },
+      "action": {
+        "enum": [
+          "enable",
+          "disable"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "project_name",
+      "role_name",
+      "action"
+    ],
+    "type": "object"
+  },
+  "project_update_trusted_projects": {
+    "additionalProperties": false,
+    "properties": {
+      "project_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "add_project_names": {
+        "items": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "maxItems": 100,
+        "type": "array"
+      },
+      "remove_project_names": {
+        "items": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "maxItems": 100,
+        "type": "array"
+      }
+    },
+    "required": [
+      "project_name"
+    ],
+    "type": "object"
+  },
+  "project_update_users_to_role": {
+    "additionalProperties": false,
+    "properties": {
+      "project_name": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "role_name": {
+        "maxLength": 256,
+        "minLength": 1,
+        "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
+        "type": "string"
+      },
+      "add_user_names": {
+        "items": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "maxItems": 100,
+        "type": "array"
+      },
+      "remove_user_names": {
+        "items": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "maxItems": 100,
+        "type": "array"
+      }
+    },
+    "required": [
+      "project_name",
+      "role_name"
+    ],
+    "type": "object"
+  },
+  "quota_plan_create": {
+    "$defs": {
+      "QuotaBillingPolicyInput": {
+        "additionalProperties": false,
+        "properties": {
+          "odps_spec_code": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "billing_method": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "order_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "order_effective_time": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "order_expired_time": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "QuotaParameterInput": {
+        "additionalProperties": false,
+        "properties": {
+          "min_cu": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "max_cu": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "adhoc_cu": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "elastic_min_cu": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "elastic_max_cu": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "elastic_reserved_cu": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "force_reserved_min": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enable_priority": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "single_job_cu_limit": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scheduler_type": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "slot_num": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "adhoc_slot": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cache": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "auto_scale_cpu_limit": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "max_gu": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gpu_count": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gpu_mem": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cpu": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "memory": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quota_monopoly_machine_group": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "QuotaPlanInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/$defs/QuotaResourceInput"
+          }
+        },
+        "required": [
+          "name",
+          "quota"
+        ],
+        "type": "object"
+      },
+      "QuotaResourceInput": {
+        "additionalProperties": false,
+        "properties": {
+          "nick_name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cluster": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parameter": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/QuotaParameterInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "billing_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/QuotaBillingPolicyInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sale_tag": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/QuotaSaleTagInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sub_quotas": {
+            "items": {
+              "$ref": "#/$defs/QuotaResourceInput"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          }
+        },
+        "required": [
+          "nick_name"
+        ],
+        "type": "object"
+      },
+      "QuotaSaleTagInput": {
+        "additionalProperties": false,
+        "properties": {
+          "resource_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "resource_type": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "quota_nickname": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "plan": {
+        "$ref": "#/$defs/QuotaPlanInput"
+      }
+    },
+    "required": [
+      "quota_nickname",
+      "plan"
+    ],
+    "type": "object"
+  },
+  "quota_plan_delete": {
+    "additionalProperties": false,
+    "properties": {
+      "quota_nickname": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "plan_name": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "confirm_plan_name": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "quota_nickname",
+      "plan_name",
+      "confirm_plan_name"
+    ],
+    "type": "object"
+  },
+  "quota_plan_update": {
+    "$defs": {
+      "QuotaBillingPolicyInput": {
+        "additionalProperties": false,
+        "properties": {
+          "odps_spec_code": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "billing_method": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "order_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "order_effective_time": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "order_expired_time": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "QuotaParameterInput": {
+        "additionalProperties": false,
+        "properties": {
+          "min_cu": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "max_cu": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "adhoc_cu": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "elastic_min_cu": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "elastic_max_cu": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "elastic_reserved_cu": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "force_reserved_min": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enable_priority": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "single_job_cu_limit": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scheduler_type": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "slot_num": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "adhoc_slot": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cache": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "auto_scale_cpu_limit": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "max_gu": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gpu_count": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gpu_mem": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cpu": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "memory": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quota_monopoly_machine_group": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "QuotaPlanInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/$defs/QuotaResourceInput"
+          }
+        },
+        "required": [
+          "name",
+          "quota"
+        ],
+        "type": "object"
+      },
+      "QuotaResourceInput": {
+        "additionalProperties": false,
+        "properties": {
+          "nick_name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cluster": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parameter": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/QuotaParameterInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "billing_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/QuotaBillingPolicyInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sale_tag": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/QuotaSaleTagInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sub_quotas": {
+            "items": {
+              "$ref": "#/$defs/QuotaResourceInput"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          }
+        },
+        "required": [
+          "nick_name"
+        ],
+        "type": "object"
+      },
+      "QuotaSaleTagInput": {
+        "additionalProperties": false,
+        "properties": {
+          "resource_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "resource_type": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "quota_nickname": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "plan_name": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "plan": {
+        "$ref": "#/$defs/QuotaPlanInput"
+      }
+    },
+    "required": [
+      "quota_nickname",
+      "plan_name",
+      "plan"
+    ],
+    "type": "object"
+  },
+  "quota_routing_rule_create": {
+    "$defs": {
+      "QuotaRoutingRuleInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "mode": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "priority_range": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "product_id_list": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "project_names": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 1000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type_list": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "user_list": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 1000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "settings": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "mode"
+        ],
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "quota_nickname": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "rule": {
+        "$ref": "#/$defs/QuotaRoutingRuleInput"
+      }
+    },
+    "required": [
+      "quota_nickname",
+      "rule"
+    ],
+    "type": "object"
+  },
+  "quota_routing_rule_delete": {
+    "additionalProperties": false,
+    "properties": {
+      "quota_nickname": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "rule_name": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "confirm_rule_name": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "quota_nickname",
+      "rule_name",
+      "confirm_rule_name"
+    ],
+    "type": "object"
+  },
+  "quota_routing_rule_update": {
+    "$defs": {
+      "QuotaRoutingRuleInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "mode": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "priority_range": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "product_id_list": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "project_names": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 1000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type_list": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "user_list": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 1000,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "settings": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "mode"
+        ],
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "quota_nickname": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "rule": {
+        "$ref": "#/$defs/QuotaRoutingRuleInput"
+      },
+      "rule_name": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "quota_nickname",
+      "rule",
+      "rule_name"
+    ],
+    "type": "object"
+  },
+  "quota_schedule_update": {
+    "$defs": {
+      "QuotaScheduleConditionInput": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "after": {
+            "anyOf": [
+              {
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "QuotaScheduleInput": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": {
+            "enum": [
+              "daily",
+              "once"
+            ],
+            "type": "string"
+          },
+          "plan": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/QuotaScheduleConditionInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "pattern": "^(UTC|utc)[+-](\\d|1[0-2])$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "operator": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "plan"
+        ],
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "quota_nickname": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "schedules": {
+        "items": {
+          "$ref": "#/$defs/QuotaScheduleInput"
+        },
+        "maxItems": 1000,
+        "type": "array"
+      }
+    },
+    "required": [
+      "quota_nickname",
+      "schedules"
+    ],
+    "type": "object"
+  },
+  "quota_sub_quotas_update": {
+    "$defs": {
+      "QuotaActionInput": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "create",
+              "update",
+              "delete"
+            ],
+            "type": "string"
+          },
+          "quota": {
+            "$ref": "#/$defs/QuotaResourceInput"
+          }
+        },
+        "required": [
+          "action",
+          "quota"
+        ],
+        "type": "object"
+      },
+      "QuotaBillingPolicyInput": {
+        "additionalProperties": false,
+        "properties": {
+          "odps_spec_code": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "billing_method": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "order_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "order_effective_time": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "order_expired_time": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "QuotaParameterInput": {
+        "additionalProperties": false,
+        "properties": {
+          "min_cu": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "max_cu": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "adhoc_cu": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "elastic_min_cu": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "elastic_max_cu": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "elastic_reserved_cu": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "force_reserved_min": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enable_priority": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "single_job_cu_limit": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scheduler_type": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "slot_num": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "adhoc_slot": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cache": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "auto_scale_cpu_limit": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "max_gu": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gpu_count": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gpu_mem": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cpu": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "memory": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quota_monopoly_machine_group": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "QuotaResourceInput": {
+        "additionalProperties": false,
+        "properties": {
+          "nick_name": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cluster": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parameter": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/QuotaParameterInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "billing_policy": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/QuotaBillingPolicyInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sale_tag": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/QuotaSaleTagInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sub_quotas": {
+            "items": {
+              "$ref": "#/$defs/QuotaResourceInput"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          }
+        },
+        "required": [
+          "nick_name"
+        ],
+        "type": "object"
+      },
+      "QuotaSaleTagInput": {
+        "additionalProperties": false,
+        "properties": {
+          "resource_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "resource_type": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "quota_nickname": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "actions": {
+        "items": {
+          "$ref": "#/$defs/QuotaActionInput"
+        },
+        "maxItems": 1000,
+        "minItems": 1,
+        "type": "array"
+      }
+    },
+    "required": [
+      "quota_nickname",
+      "actions"
+    ],
+    "type": "object"
+  }
+}

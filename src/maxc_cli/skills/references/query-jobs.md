@@ -8,10 +8,12 @@ For a cost-only or explain-only request return `data.analysis` and stop. `query 
 {{cli}} query cost --file "$SQL_FILE" --project "$PROJECT" --user-agent "$UA" --json
 ```
 
-For execution use `query` (not `sql`); `--wait 0` submits without waiting. Use `--mcqa` for MCQA v1, `--maxqa` with a verified quota/`mcqa.quota_name` for v2, or `--no-mcqa` to override an interactive default. Do not guess a quota. For non-read SQL the exact statement including SET, scope and effect must already be authorized before `query` or `job submit` with `--force`.
+For execution use `query` (not `sql`); `--wait 0` submits without waiting. Use `--mcqa` for MCQA v1, `--maxqa` with a verified quota/`mcqa.quota_name` for v2, or `--no-mcqa` to override an interactive default. Do not guess a quota. For non-read SQL the exact statement including SET, scope and effect must already be authorized before `query` or `query submit` with `--force --allow-write`.
+
+`TIMEZONE` supplies the default MaxCompute session hint `odps.sql.timezone` for query and job submission, cost, validation, and explain. A leading explicit `SET odps.sql.timezone=…;` takes precedence. Keep the same effective timezone for cost checks and the authorized execution. Native `TIMESTAMP` results use the submitted session timezone, including results fetched or paginated later.
 
 ```bash
-{{cli}} query --file "$SQL_FILE" --project "$PROJECT" --wait 0 --user-agent "$UA" --json
+{{cli}} query run --file "$SQL_FILE" --project "$PROJECT" --wait 0 --user-agent "$UA" --json
 ```
 
 ## With a job ID, resume instead of submitting
@@ -33,12 +35,12 @@ For execution use `query` (not `sql`); `--wait 0` submits without waiting. Use `
 
 ## Diagnostic evidence
 
-Start with `job diagnose` and the returned task name. `job task-detail` exposes operator detail; `job task-summary` may report `available=false`. A session-wide SQLRT summary does not describe an individual subquery. For one worker, use `job workers` then its returned `log_id` for `job worker-log`. A limited log is not evidence of completeness. Redact signed URLs and sensitive log contents.
+Start with `job diagnose` and the returned task name. `job task detail` exposes operator detail; `job task summary` may report `available=false`. A session-wide SQLRT summary does not describe an individual subquery. For one worker, use `job worker list` then its returned `log_id` for `job worker log`. A limited log is not evidence of completeness. Redact signed URLs and sensitive log contents.
 
 ```bash
 {{cli}} job diagnose "$JOB_ID" --project "$PROJECT" --user-agent "$UA" --json
-{{cli}} job workers "$JOB_ID" --task-name "$TASK" --project "$PROJECT" --user-agent "$UA" --json
-{{cli}} job worker-log "$JOB_ID" "$LOG_ID" --size 4096 --project "$PROJECT" --user-agent "$UA" --json
+{{cli}} job worker list "$JOB_ID" --task-name "$TASK" --project "$PROJECT" --user-agent "$UA" --json
+{{cli}} job worker log "$JOB_ID" "$LOG_ID" --size 4096 --project "$PROJECT" --user-agent "$UA" --json
 ```
 
 Use `job diagnose --stream` when the user wants deeper Gateway diagnosis. It uses
@@ -48,5 +50,16 @@ Read the [last JSONL record](json-output-format.md#live-job-diagnosis) for the d
 result and any missing evidence.
 
 ```bash
-{{cli}} job diagnose "$JOB_ID" --project "$PROJECT" --user-agent "$UA" --stream
+{{cli}} job diagnose "$JOB_ID" --project "$PROJECT" --user-agent "$UA" --stream --allow-write
+```
+
+
+For a pending native-rules receipt, use the read action in
+`agent_hints.actions` to continue the diagnosis. If it has a `user_agent`
+placeholder, fill it with this session's User-Agent. The receipt also includes
+`data.diagnosis.diagnosisId` and the original project, job ID and region. Keep
+those values together and use the same MaxC connection.
+
+```bash
+{{cli}} job diagnose "$JOB_ID" --project "$PROJECT" --diagnosis-id "$DIAGNOSIS_ID" --user-agent "$UA" --json
 ```

@@ -21,10 +21,10 @@ aliyun maxc agent manifest --json
 aliyun maxc agent doctor --online --json
 
 # 发现并查询数据
-aliyun maxc meta search "销售" --json
-aliyun maxc meta describe schema.table --json
+aliyun maxc catalog table search "销售" --json
+aliyun maxc catalog table describe schema.table --json
 aliyun maxc query cost "SELECT * FROM schema.table WHERE ds='20260415'" --json
-aliyun maxc query "SELECT * FROM schema.table WHERE ds='20260415'" --json
+aliyun maxc query run "SELECT * FROM schema.table WHERE ds='20260415'" --json
 ```
 
 支持自升级的非 Homebrew Alibaba Cloud CLI 3.3.5+ 可在用户确认后运行
@@ -72,20 +72,45 @@ maxc auth whoami --json
 普通命令支持 `--json` 输出 Envelope v2.0 结构化响应。对 Agent 而言应优先
 使用 `--json`。CSV/NDJSON 结果行和 `job wait --stream` 生命周期事件使用各自的记录格式。
 
-`aliyun maxc job diagnose <job_id> --stream` 使用当前 MaxCompute 身份调用 MCP Gateway，
+`aliyun maxc job diagnose <job_id> --stream --allow-write` 使用当前 MaxCompute 身份调用 MCP Gateway，
 实时输出 JSONL 进度和最终诊断。模型分析可能消耗 MaxAgent Credits。
 
 0.9.0 起支持已注册函数的目录与详情查询：
 
 ```bash
-aliyun maxc meta list-functions --project <project> --prefix <prefix> --limit 20 --json
-aliyun maxc meta describe-function <alias> --project <project> --json
+aliyun maxc catalog function list --project <project> --prefix <prefix> --limit 20 --json
+aliyun maxc catalog function describe <alias> --project <project> --json
 ```
 
 三层项目可加 `--schema`；详情参数使用裸函数别名。列表有界分页，详情保留
 类名和原始资源引用，不下载资源内容，也不推断签名或 Python 版本。
 按作者文档确定调用契约后，复用现有 SQL 成本、执行和作业命令引用函数。
 具体流程见 [已注册函数](src/maxc_cli/skills/references/registered-functions.md)。
+
+## 时区
+
+设置 `TIMEZONE`（例如 `Asia/Shanghai`）为 MaxC 提供 IANA 时区。
+
+- SQL 执行、提交、成本估算和计划通过会话级 `odps.sql.timezone` 使用该值。SQL 开头显式的 `SET odps.sql.timezone=…;` 优先。查询以提交时的会话时区读回原生 `TIMESTAMP`，JSON 带 UTC 偏移，后续取结果和分页沿用同一时区。未设置时沿用 MaxCompute 默认行为。
+- 作业与定时任务运行记录、Quota/Tunnel 指标、存储趋势和计量的 `window.start`、`window.end` 可以使用日期或本地 ISO 时间。时间值的显式 UTC 偏移优先，其次是 `window.timezone`，最后是 `TIMEZONE`。窗口含起点、不含终点。遇到夏令时重复或不存在的本地时间时，请传显式 UTC 偏移。
+- `billing estimate` 和 `billing daily-summary` 要求 `TIMEZONE` 与账单来源一致，并查询完整账单日。例如 `2026-12-07` 到 `2026-12-08` 表示来源时区的 12 月 7 日。
+- Quota 分析未传结束日期时，以 `TIMEZONE` 的昨天为默认值。Tunnel CSV 的 `DATETIME`、`TIMESTAMP` 使用该时区解析无偏移的输入，并用于样例、分析和下载的读取转换。`DATE`、显式源业务日、调度规则时区及认证、审计等协议时间沿用各自的契约。
+
+## 查询结果脱敏
+
+业务结果默认保持原值。需要按列名对查询、任务结果和数据采样／画像的输出进行
+脱敏时，可在 MaxC YAML 配置中显式启用：
+
+```yaml
+masking:
+  enabled: true
+  # 可选：额外的敏感列名匹配模式
+  sensitive_patterns: [bank_account]
+```
+
+启用后会按列名匹配并转换结果值，可能改变数组等非字符串类型；被匹配的列会在
+`agent_hints.warnings` 中列出。该选项不控制凭据和日志的保护，也不会改变服务端
+的访问控制或脱敏策略。
 
 ## Agent 集成
 
@@ -120,14 +145,14 @@ UA="AlibabaCloud-Agent-Skills/alibabacloud-maxcompute-cli/<session-id>"
 ```
 
 每条调用云 API 的 `aliyun maxc` 命令都追加 `--user-agent "$UA"`；本地
-help、`agent context`、`agent manifest`、`session show` 和 `cache status`
+help、`agent context`、`agent manifest`、`session show` 和 `catalog cache status`
 可以省略。然后依次运行：
 
 ```bash
 aliyun maxc agent context --json                              # 仅检查本地版本、配置和能力；不访问网络
-aliyun maxc agent manifest --command meta.describe --json      # 只读本次用到的命令契约
+aliyun maxc agent manifest --command catalog.table.describe --json      # 只读本次用到的命令契约
 aliyun maxc agent doctor --online --user-agent "$UA" --json  # 验证身份与后端可达性
-aliyun maxc agent skill --json                                # Skill 路径、名称与 min_cli_version
+aliyun maxc agent skill info --json                                # Skill 路径、名称与 min_cli_version
 ```
 
 只有 `agent doctor --online` 能证明远端已就绪；不要把 `agent context` 中的
@@ -143,7 +168,7 @@ aliyun maxc agent skill --json                                # Skill 路径、�
 ```json
 {
   "version": "2.0",
-  "command": "meta describe",
+  "command": "catalog table describe",
   "status": "success | pending | failure",
   "data": { ... },
   "metadata": { ... },
@@ -153,7 +178,7 @@ aliyun maxc agent skill --json                                # Skill 路径、�
       {
         "id": "meta.search",
         "title": "Search tables",
-        "command": "maxc --user-agent <user_agent> meta search <keyword> --json",
+        "command": "maxc --user-agent <user_agent> catalog table search <keyword> --json",
         "executable": false,
         "placeholders": {
           "keyword": "<keyword>",
@@ -189,7 +214,7 @@ aliyun maxc agent skill --json                                # Skill 路径、�
 对 Agent，统一使用 `--json`：
 
 ```bash
-maxc meta describe my_table --json
+maxc catalog table describe my_table --json
 ```
 
 ### 客户端结果脱敏
@@ -237,24 +262,26 @@ telemetry:
 
 ```
 src/maxc_cli/
-├── cli.py               # argparse 命令注册
-├── app.py               # MaxCApp 业务逻辑
-├── models.py            # Envelope / AgentHints / QueryResult
-├── exceptions.py        # ErrorPayload + 类型化异常 + recovery_steps
-├── config.py            # YAML 配置加载
-├── cache.py             # LocalCache (SQLite)
-├── store.py             # JobStore（加锁、原子写入的本地 JSON）
-├── output.py            # JSON / Markdown / brief / 人类可读渲染
-├── auth_providers.py    # OAuth / AK-SK / STS / 外部进程 / 环境变量认证
-├── backend/             # ODPS 后端（query / job / meta / catalog / data / auth mixin）
-└── skills/              # alibabacloud-maxcompute-cli 的包内源文件与 references
+├── cli.py                 # 入口、全局参数和分派
+├── commands/              # 每个一级命令的注册、参数和 handler
+├── app.py / bootstrap.py  # 一次调用的状态与依赖组装
+├── workflows/             # 业务流程、选路与回执管理
+├── backends/              # FE、Tunnel、Catalog、POP、BSS 和 MaxAgent MCP
+├── presentation/          # manifest、终端和机器输出
+├── auth/                  # 认证流程、连接设置和凭证来源
+├── sql/                   # SQL 输入、语句分析、执行规则与提示项
+├── contracts/             # 跨层共享的数据结构、游标和请求格式
+├── runtime/               # 调用上下文、受管 Shell 和遥测
+├── state/                 # 缓存、作业上下文、审计和安全文件操作
+├── config.py              # YAML 配置加载
+└── skills/                # 随包安装的 Agent Skill
 ```
 
 ## 文档
 
 | 文档 | 内容 |
 |------|------|
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 三层架构、核心数据流、缓存/认证架构 |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 命令模块、后端适配器、依赖图与新增命令清单 |
 | [`docs/ENVELOPE_SPEC.md`](docs/ENVELOPE_SPEC.md) | Envelope v2.0 规范、pagination、error codes |
 | [`docs/ODPS_BACKEND.md`](docs/ODPS_BACKEND.md) | ODPS 后端 API 映射、限制与回退行为 |
 | [`docs/design.md`](docs/design.md) | 产品定位与命令体系 |
@@ -269,12 +296,17 @@ src/maxc_cli/
 
 - **查询安全**：SQL 默认按只读请求处理。只有用户明确要求具体 DDL/DML
   时，才核对完整 statement、project、schema、目标和影响，通过 `query`
-  或 `job submit` 一次提交一条语句并显式增加 `--force`。`data upload`、
+  或 `query submit` 一次提交一条语句并显式增加 `--allow-write --force`。`data upload`、
   `data download --overwrite` 和 `job cancel` 是独立的有副作用操作，同样需
   与影响相匹配的明确授权。权限、账号、project、system、resource、package
   等管理 SQL 和未知语法不在公共 `--force` 正向允许列表中。前置 `SET`
   同样属于执行上下文：项目安全、访问控制和脱敏参数始终被阻断，强制写入
   仅接受已审查的语句级执行参数。
+- **写入开关**：真实上传、取消作业、修改本地表语义标注、提交 Catalog 语义包变更都需要 `--allow-write`。预览、只读查询和普通本地输出不需要。`--allow-write` 不替代 `--force`、`--yes`、目标/版本校验或服务端权限。`maxc agent mcp serve` 默认只转发明确标为只读的工具；显式允许写入时，客户端仍须为每次写入获取用户批准。
+- **实时诊断与本地卸载**：用 `job diagnose --stream`、`--stdin` 或 `--file` 发起实时诊断时须加 `--allow-write`。卸载已安装的 Skill 时，`agent skill uninstall` 要求 `--force` 和目标目录中的 MaxC 安装标记。
+- **原生 ODPS 创建**：`maxc catalog schema create <name> --project <project> --allow-write`、`maxc permission package create <name> --project <project> --allow-write` 和 `maxc permission role create <name> --project <project> --allow-write` 使用原生 ODPS 接口，不回退到 OpenAPI。成功后请独立读回；结果不确定时先读回，不要直接重试创建。
+- **原生 ODPS 权限与属性**：`permission package add-object`（单表、显式 `Select`）/ `package-remove-object`、`permission role acl grant` / `revoke-table-acl`、`permission role members add` / `revoke-role-member` 每次只变更一个明确目标，读回分别用 `permission package get`、`permission role acl get` 和 `permission role members list`。`project description update` 和 `project properties update` 只发送指定字段，读回用 `project get`；属性先开放 `odps.sql.validate.orderby.limit`，不把项目安全属性或模型切换混入普通属性修改。这些写命令均须显式传 `--allow-write`。
+- **项目 Schema 模型**：普通属性可用 `maxc --allow-write project properties update --key odps.sql.validate.orderby.limit --value true --project example`。升级三层模型请用 `maxc --allow-write project enable-schema --project example --confirm-project example`。升级走既有 `UpdateProjectModelTier`，而非改属性或提交 SQL；应视为不可逆，之后用 `project get --project example --key odps.schema.model.enabled` 独立读回。
 - **OAuth 优先**：公共云交互式登录优先 OAuth。只有运行环境明确要求时才用
   AK/SK、STS、环境变量或外部凭证进程。直接 AK/SK 会写入
   `~/.maxc/config.yaml`（文件权限 0600）。OAuth 需要账号/组织已分配官方
@@ -298,6 +330,8 @@ src/maxc_cli/
 - **list-tables 分页**：CLI 侧 offset token，非服务端游标
 
 ## 开发
+
+新增或修改命令、业务流程和后端适配器时，参照[开发架构与命令清单](docs/ARCHITECTURE.md)。
 
 ```bash
 pip install -e .
@@ -325,14 +359,14 @@ To return to local signing, explicitly run the appropriate `auth login` command.
 
 ## Versioned semantic packages
 
-`maxc semantic` manages remote Catalog packages using the current connection.
+`maxc semantic package` manages remote Catalog packages using the current connection.
 The namespace is auto-discovered from verified authenticated account identity when possible; otherwise pass an independently verified main-account ID with `--namespace`. Available operations:
 `list`, `get`, `revisions`, `export`, `create`, `diff`, `apply`, `publish`, `delete`.
-`meta semantic` continues to manage local annotations.
+`semantic annotation` continues to manage local annotations.
 
 Export a USER_DRAFT, edit its `object`/`content`, review `diff`, then use its
-`planDigest` with `apply --plan-digest ... --yes`. Publishing is a separate
-`publish --expected-spec-id ... --expected-revision ... --yes` operation.
+`planDigest` with `apply --plan-digest ... --yes --allow-write`. Publishing is a separate
+`publish --expected-spec-id ... --expected-revision ... --yes --allow-write` operation.
 Run each command's `--help` for required arguments.
 
 The editable JSON format is `maxc.semantic/v1`; its identity and revision fields
@@ -350,10 +384,10 @@ revision read does not guarantee historical DataBridge analysis.
 ### Task metrics and worker logs
 
 ```bash
-aliyun maxc job task-detail <instance_id> --task-name AnonymousSQLTask --json
-aliyun maxc job task-summary <instance_id> --task-name AnonymousSQLTask --json
-aliyun maxc job workers <instance_id> --task-name AnonymousSQLTask --json
-aliyun maxc job worker-log <instance_id> <log_id> --log-type stdout --size 1048576 --json
+aliyun maxc job task detail <instance_id> --task-name AnonymousSQLTask --json
+aliyun maxc job task summary <instance_id> --task-name AnonymousSQLTask --json
+aliyun maxc job worker list <instance_id> --task-name AnonymousSQLTask --json
+aliyun maxc job worker log <instance_id> <log_id> --log-type stdout --size 1048576 --json
 ```
 
 These read-only commands use the same project and saved job context as `job status`.
@@ -362,7 +396,7 @@ Select `log_id` from `data.workers`; logs are returned as `data.content` in the 
 envelope. The requested size defaults to 1 MiB and must be positive; returned logs
 may be partial. Use `--project` to select the owning project explicitly.
 
-Source-specific dbt semantic conversion is maintained by dbt-maxcompute (`dbt run-operation dbt_maxcompute.export_semantic_package`). maxc supplies generic package management and `meta describe --metadata-only` for live schema inspection.
+Source-specific dbt semantic conversion is maintained by dbt-maxcompute (`dbt run-operation dbt_maxcompute.export_semantic_package`). maxc supplies generic package management and `catalog table describe --metadata-only` for live schema inspection.
 
 ## 语义包试用版
 
@@ -370,4 +404,4 @@ Source-specific dbt semantic conversion is maintained by dbt-maxcompute (`dbt ru
 python -m pip install 'maxc-cli==0.9.5b1'
 ```
 
-0.9.5b1 支持从可信账号身份解析 namespace，兼容旧版 PyODPS 返回的 Catalog 域名，并提供 `meta describe --metadata-only`。参见[语义包中文指南](docs/semantic-packages.zh-CN.md)。dbt 转换使用适配器自带的 `dbt run-operation dbt_maxcompute.export_semantic_package` 宏。
+0.9.5b1 支持从可信账号身份解析 namespace，兼容旧版 PyODPS 返回的 Catalog 域名，并提供 `catalog table describe --metadata-only`。参见[语义包中文指南](docs/semantic-packages.zh-CN.md)。dbt 转换使用适配器自带的 `dbt run-operation dbt_maxcompute.export_semantic_package` 宏。

@@ -38,7 +38,7 @@ maxc-cli 已经进入发布硬化阶段。当前工作重点不再是补命令�
 
 ### 3. 语义搜索增强
 
-- [ ] `maxc meta search` 支持 FTS5 语义搜索
+- [ ] `maxc catalog table search` 支持 FTS5 语义搜索
 - [ ] 结合 `table_semantic` 表的语义元数据
 - [ ] 评估向量索引（sqlite-vec）用于更好的语义匹配
 

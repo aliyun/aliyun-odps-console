@@ -2,9 +2,13 @@
 
 import pytest
 
-from maxc_cli.backend.query import _parse_sql_with_hints
-from maxc_cli.exceptions import ValidationError, WriteOperationRequiresForceError
-from maxc_cli.setting_parser import SettingParser
+from maxc_cli.backends.fe.query import _parse_sql_with_hints
+from maxc_cli.exceptions import (
+    FeatureUnavailableError,
+    ValidationError,
+    WriteOperationRequiresForceError,
+)
+from maxc_cli.sql.settings import SettingParser
 
 
 def test_no_set_statements():
@@ -562,8 +566,8 @@ def test_parse_sql_with_hints_priority_coexists_with_other_hints():
 
 
 def test_translate_odps_error_detects_readonly_mode():
+    from maxc_cli.backends.fe.errors import translate_odps_error
     from maxc_cli.exceptions import ReadOnlyError
-    from maxc_cli.helpers import translate_odps_error
 
     try:
         from odps.errors import ODPSError
@@ -583,8 +587,8 @@ def test_translate_odps_error_detects_readonly_mode():
 
 
 def test_translate_odps_error_type_error_not_readonly():
+    from maxc_cli.backends.fe.errors import translate_odps_error
     from maxc_cli.exceptions import ReadOnlyError, SqlError
-    from maxc_cli.helpers import translate_odps_error
 
     try:
         from odps.errors import ODPSError
@@ -626,6 +630,7 @@ def test_cli_readonly_error_has_agent_hints(tmp_path):
             "--config",
             str(config_path),
             "query",
+            "run",
             "CREATE TABLE t (id BIGINT)",
             "--json",
         ],
@@ -679,7 +684,6 @@ def test_force_rejects_invalid_default_schema(schema):
     "CALL update_catalog()",
     "PAI -name xgboost -DoutputTableName=out",
     "FUTURE_DIALECT_COMMAND target",
-    "SETPROJECT",
     "UPSERT INTO target SELECT * FROM source",
 ])
 def test_non_read_sql_requires_force_then_preserves_exact_statement(statement):
@@ -688,6 +692,57 @@ def test_non_read_sql_requires_force_then_preserves_exact_statement(statement):
     actual_sql, hints, _priority = _parse_sql_with_hints(statement, force=True)
     assert actual_sql == statement
     assert hints == {}
+
+
+@pytest.mark.parametrize("statement", [
+    "SETPROJECT",
+    "SETPROJECT odps.schema.evolution.enable=true",
+    "/* note */ setproject odps.schema.evolution.enable=true;",
+    "SET odps.sql.type.system.odps2=true; SETPROJECT odps.schema.evolution.enable=true;",
+    "IF (true) SETPROJECT odps.schema.evolution.enable=true",
+])
+def test_setproject_cannot_report_sql_task_success_as_project_update(statement):
+    with pytest.raises(WriteOperationRequiresForceError):
+        _parse_sql_with_hints(statement)
+    with pytest.raises(FeatureUnavailableError, match="project property"):
+        _parse_sql_with_hints(statement, force=True)
+
+
+def test_setproject_in_sql_literal_is_not_a_project_command():
+    statement = "SELECT 'SETPROJECT odps.schema.evolution.enable=true' AS message"
+    assert _parse_sql_with_hints(statement)[0] == statement
+
+
+@pytest.mark.parametrize("command", [["query","run"], ["query","submit"]])
+@pytest.mark.parametrize("allow_write", [False, True])
+def test_setproject_cli_fails_before_submitting_even_with_force(tmp_path, monkeypatch, command, allow_write):
+    import io
+    import json
+
+    from maxc_cli.bootstrap import OdpsBackend
+    from maxc_cli.cli import run
+
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        "default_project: test_project\n"
+        f"state_dir: {tmp_path / 'state'}\n"
+        f"cache_dir: {tmp_path / 'cache'}\n"
+        "auth:\n  provider: access_key\n  access_id: test_id\n  secret_access_key: test_secret\n"
+        "  project: test_project\n  endpoint: https://service.example.invalid/api\n",
+        encoding="utf-8",
+    )
+    def unexpected_submit(*_args, **_kwargs):
+        raise AssertionError("SETPROJECT must not be sent to the SQL service")
+    monkeypatch.setattr(OdpsBackend, "submit_query", unexpected_submit)
+    stdout = io.StringIO()
+    opt_in = ["--allow-write"] if allow_write else []
+    code = run(["--config", str(config), *opt_in, *command, "SETPROJECT odps.schema.evolution.enable=true",
+                "--force", "--json"], cwd=tmp_path, stdout=stdout)
+    result = json.loads(stdout.getvalue())
+    assert code != 0
+    assert result["error"]["code"] == ("FEATURE_UNAVAILABLE" if allow_write else "WRITE_OPT_IN_REQUIRED")
+    if allow_write:
+        assert "project property" in result["error"]["message"]
 
 
 @pytest.mark.parametrize("statement", ["SELECT 1", "SHOW PARTITIONS t", "DESC t", "DESCRIBE t", "EXPLAIN SELECT 1"])

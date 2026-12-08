@@ -1,10 +1,10 @@
 """PR-6 regressions: --schema on meta subcommands + partition_columns from cache.
 
 Pins:
-  1. ``meta describe``, ``meta latest-partition``, ``meta freshness``, and
-     ``meta partitions`` all accept ``--schema`` and forward it to the
+  1. ``catalog table describe``, ``catalog partition latest``, ``catalog table freshness``, and
+     ``catalog partition list`` all accept ``--schema`` and forward it to the
      backend so 3-tier projects resolve table names in the right namespace.
-  2. ``meta describe`` cache-hit path uses the live API's
+  2. ``catalog table describe`` cache-hit path uses the live API's
      ``partition_columns`` (with real types) when it can reach the backend,
      instead of inferring column NAMES from the cached partitions field
      and silently calling everything ``string``.
@@ -17,6 +17,42 @@ from typing import Any
 import pytest
 
 pytestmark = pytest.mark.unit
+
+
+def test_exact_partition_metadata_does_not_enumerate(monkeypatch) -> None:
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from maxc_cli.backends.fe.meta import MetaMixin
+    from maxc_cli.exceptions import ValidationError
+
+    reads = []
+    partition = SimpleNamespace(
+        reload=lambda: reads.append("read"),
+        last_meta_modified_time=datetime(2026, 12, 3, tzinfo=timezone.utc),
+        last_data_modified_time=None,
+    )
+    table = SimpleNamespace(
+        table_schema=SimpleNamespace(partitions=[SimpleNamespace(name=key) for key in ("ds", "slice")]),
+        get_partition=lambda spec: reads.append(dict(spec.items())) or partition,
+    )
+    backend = MetaMixin()
+    monkeypatch.setattr(backend, "_get_table", lambda *args, **kwargs: table)
+
+    with pytest.raises(ValidationError, match="exactly the table's partition keys"):
+        backend.partition_metadata("events", "ds=20261203")
+    assert reads == []
+
+    result = backend.partition_metadata("events", "slice=01,ds=20261203")
+
+    assert reads == [{"ds": "20261203", "slice": "01"}, "read"]
+    assert result == {
+        "partition": "ds='20261203',slice='01'",
+        "partition_values": {"ds": "20261203", "slice": "01"},
+        "source": "odps_get_partition",
+        "last_meta_modified_at": "2026-12-03T00:00:00+00:00",
+        "last_data_modified_at": None,
+    }
 
 
 def _cloud_action_template(payload: dict, action_id: str) -> str:
@@ -101,7 +137,7 @@ def _make_app(backend: _SchemaRecordingBackend) -> Any:
     from types import SimpleNamespace
 
     from maxc_cli.app import MaxCApp
-    from maxc_cli.cache import LocalCache
+    from maxc_cli.state.cache import LocalCache
 
     app = MaxCApp.__new__(MaxCApp)
     app.backend = backend
@@ -250,8 +286,8 @@ def test_meta_list_tables_omits_default_schema_for_2tier() -> None:
     assert payload["data"]["namespace_model"] == "2-tier"
     assert payload["data"]["tables"][0]["schema_name"] is None
     assert payload["data"]["tables"][0]["qualified_name"] == "t1"
-    assert _cloud_action_template(payload, "meta.describe") == (
-        "maxc --user-agent <user_agent> meta describe t1 --project p1 --json"
+    assert _cloud_action_template(payload, "catalog.table.describe") == (
+        "maxc --user-agent <user_agent> catalog table describe t1 --project p1 --json"
     )
 
 
@@ -275,8 +311,8 @@ def test_meta_list_tables_detects_default_schema_for_3tier() -> None:
         {"method": "list_schemas", "project": "p1"},
         {"method": "list_tables", "project": "p1", "schema": "default"},
     ]
-    assert _cloud_action_template(payload, "meta.describe") == (
-        "maxc --user-agent <user_agent> meta describe default.t1 --project p1 --schema default --json"
+    assert _cloud_action_template(payload, "catalog.table.describe") == (
+        "maxc --user-agent <user_agent> catalog table describe default.t1 --project p1 --schema default --json"
     )
 
 
@@ -296,8 +332,8 @@ def test_meta_list_tables_does_not_guess_when_namespace_probe_fails() -> None:
     assert payload["data"]["namespace_model"] == "unknown"
     assert payload["data"]["schema"] is None
     assert payload["data"]["tables"][0]["qualified_name"] is None
-    assert _cloud_action_template(payload, "meta.list-schemas") == (
-        "maxc --user-agent <user_agent> meta list-schemas --project p1 --json"
+    assert _cloud_action_template(payload, "catalog.schema.list") == (
+        "maxc --user-agent <user_agent> catalog schema list --project p1 --json"
     )
     assert "Could not verify" in payload["agent_hints"]["warnings"][0]
 
@@ -331,8 +367,8 @@ def test_meta_list_tables_keeps_empty_schema_probe_as_3tier_unresolved() -> None
     assert payload["data"]["namespace_model"] == "3-tier"
     assert payload["data"]["schema"] is None
     assert payload["data"]["tables"][0]["qualified_name"] is None
-    assert _cloud_action_template(payload, "meta.list-schemas") == (
-        "maxc --user-agent <user_agent> meta list-schemas --project p1 --json"
+    assert _cloud_action_template(payload, "catalog.schema.list") == (
+        "maxc --user-agent <user_agent> catalog schema list --project p1 --json"
     )
     assert "no active schema" in payload["agent_hints"]["warnings"][0]
 
@@ -381,8 +417,8 @@ def test_meta_search_hides_internal_default_schema_for_verified_2tier() -> None:
     match = tables["data"]["search"]["matches"][0]
     assert match["schema_name"] is None
     assert match["qualified_name"] == "orders"
-    assert _cloud_action_template(tables, "meta.describe") == (
-        "maxc --user-agent <user_agent> meta describe orders --project p1 --json"
+    assert _cloud_action_template(tables, "catalog.table.describe") == (
+        "maxc --user-agent <user_agent> catalog table describe orders --project p1 --json"
     )
     column_match = columns["data"]["search"]["matches"][0]
     assert column_match["schema_name"] is None
@@ -412,15 +448,17 @@ def test_meta_list_tables_ignores_cross_schema_cache_when_probe_is_unresolved() 
     assert payload["data"]["tables"][0]["qualified_name"] is None
 
 
-def test_backend_list_schemas_emits_explicit_two_tier_signal() -> None:
-    from maxc_cli.backend.meta import MetaMixin
+@pytest.mark.parametrize("message", [
+    "Project 'p1' Does Not Use The 3-Tier Namespace Model.",
+    "ODPS-0110061: Failed to run ddltask: Invalid database operations on two-tier model",
+])
+def test_backend_list_schemas_emits_explicit_two_tier_signal(message: str) -> None:
+    from maxc_cli.backends.fe.meta import MetaMixin
     from maxc_cli.exceptions import TwoTierNamespaceError
 
     class _Client:
         def list_schemas(self, *, project=None):
-            raise RuntimeError(
-                f"Project '{project}' Does Not Use The 3-Tier Namespace Model."
-            )
+            raise RuntimeError(message)
 
     backend = MetaMixin.__new__(MetaMixin)
     backend.client = _Client()
@@ -428,6 +466,32 @@ def test_backend_list_schemas_emits_explicit_two_tier_signal() -> None:
 
     with pytest.raises(TwoTierNamespaceError):
         backend.list_schemas(project="p1")
+
+
+def test_system_catalog_uses_the_configured_pop_schema_source(monkeypatch) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from maxc_cli.bootstrap import OdpsBackend
+
+    monkeypatch.setenv("MAXCOMPUTE_OPENAPI_ENDPOINT", "maxcompute-vpc-pre.cn-shanghai.aliyuncs.com")
+    source = Mock()
+    source.return_value.maxcompute.return_value = (
+        {"schemas": [{"name": "INFORMATION_SCHEMA", "projectName": "SYSTEM_CATALOG"}], "marker": ""},
+        {"requestId": "fixture-id"},
+    )
+    monkeypatch.setattr("maxc_cli.workflows.metadata_sources.OperationSources", source)
+    backend = OdpsBackend.__new__(OdpsBackend)
+    backend.project = "p1"
+    backend.client = Mock()
+    backend.client.list_schemas.return_value = [SimpleNamespace(name="tenant_schema")]
+
+    assert backend.list_schemas(project="system_catalog") == [{"name": "INFORMATION_SCHEMA"}]
+    source.return_value.maxcompute.assert_called_once_with("ListSchemas", "/api/v1/projects/SYSTEM_CATALOG/schemas")
+    backend.client.list_schemas.assert_not_called()
+
+    assert backend.list_schemas(project="p1") == [{"name": "tenant_schema"}]
+    backend.client.list_schemas.assert_called_once_with(project="p1")
 
 
 def test_meta_list_schemas_empty_success_does_not_claim_2tier() -> None:
@@ -441,7 +505,20 @@ def test_meta_list_schemas_empty_success_does_not_claim_2tier() -> None:
 
     assert payload["status"] == "success"
     assert payload["data"]["schemas"] == []
+    assert payload["data"]["namespace_model"] == "3-tier"
     assert "supports 3-tier" in payload["agent_hints"]["warnings"][0]
+
+
+def test_meta_list_schemas_two_tier_allows_table_discovery() -> None:
+    app = _make_app(_SchemaRecordingBackend())
+
+    payload = app.meta_list_schemas(project="p1").to_dict()
+
+    assert payload["status"] == "success"
+    assert payload["data"]["namespace_model"] == "2-tier"
+    assert payload["data"]["schemas"] == []
+    assert payload["data"]["pagination"] == {"total": 0, "has_more": False}
+    assert any(action["id"] == "catalog.table.list" for action in payload["agent_hints"]["actions"])
 
 
 def test_meta_describe_exposes_columns_alias() -> None:
@@ -453,6 +530,34 @@ def test_meta_describe_exposes_columns_alias() -> None:
     table = payload["data"]["table"]
     assert table["schema"] == table["columns"]
     assert table["columns"][0]["name"] == "id"
+
+
+@pytest.mark.parametrize("full", [False, True])
+@pytest.mark.parametrize("column_name", ["order_id", "id", "pk_code", "ticket_number"])
+@pytest.mark.parametrize("origin", ["live", "cache_live", "cache_offline"])
+def test_meta_describe_does_not_infer_primary_keys_from_column_names(full, column_name, origin) -> None:
+    from maxc_cli.config import TableColumn, TableDefinition
+
+    backend = _SchemaRecordingBackend()
+    backend.describe_table = lambda name, **_kwargs: TableDefinition(
+        name=name, description="", columns=[TableColumn(name=column_name, type="bigint")],
+    )
+    app = _make_app(backend)
+    if origin != "live":
+        app.cache.cache_table(
+            project="p1", table_name="audit", description="", schema_name="default",
+            columns=[{"name": column_name, "type": "bigint"}],
+        )
+    if origin == "cache_offline":
+        def unavailable(*_args, **_kwargs):
+            raise RuntimeError("backend unavailable")
+        backend.describe_table = unavailable
+
+    table = app.meta_describe("audit", full=full).to_dict()["data"]["table"]
+
+    assert table["columns"][0]["name"] == column_name
+    assert table["primary_key"] is None
+    assert table["primary_key_status"] == "unverified"
 
 
 def test_meta_latest_partition_forwards_schema() -> None:
@@ -482,7 +587,7 @@ def test_meta_partitions_forwards_schema() -> None:
     ]
 
 
-# ── meta describe cache hit picks up live partition_columns ───────────────
+# ── catalog table describe cache hit picks up live partition_columns ───────────────
 
 
 # ── cache build --async compatibility is truthful ────────────────────────
@@ -497,7 +602,7 @@ def test_cache_async_alias_does_not_claim_background_execution(monkeypatch) -> N
     from types import SimpleNamespace
 
     from maxc_cli.app import MaxCApp
-    from maxc_cli.cache import LocalCache
+    from maxc_cli.state.cache import LocalCache
 
     class _StubBackend:
         def list_tables(self, *, schema=None, project=None):
@@ -534,8 +639,8 @@ def test_meta_describe_overwrites_partition_columns_from_live_api(tmp_path) -> N
     from types import SimpleNamespace
 
     from maxc_cli.app import MaxCApp
-    from maxc_cli.cache import LocalCache
     from maxc_cli.config import TableColumn, TableDefinition
+    from maxc_cli.state.cache import LocalCache
 
     app = MaxCApp.__new__(MaxCApp)
     app.config = SimpleNamespace(default_project="p1", default_schema="default")

@@ -10,10 +10,10 @@ from odps.errors import NoPermission, NoSuchObject
 from requests import Response
 
 from maxc_cli.app import MaxCApp
-from maxc_cli.backend.meta import MetaMixin
+from maxc_cli.backends.fe.meta import MetaMixin
 from maxc_cli.cli import _command_manifest, build_parser, run
+from maxc_cli.contracts.function_metadata import function_cursor
 from maxc_cli.exceptions import NotFoundError, PermissionDeniedError, ValidationError
-from maxc_cli.function_metadata import function_cursor
 
 pytestmark = pytest.mark.unit
 
@@ -177,15 +177,15 @@ def test_describe_accepts_older_sdk_without_optional_function_fields():
 
 def test_parser_and_manifest_expose_read_only_function_contracts():
     parser = build_parser()
-    args = parser.parse_args(["meta", "list-functions", "--project", "p", "--schema", "s", "--prefix", "f", "--limit", "2", "--json"])
+    args = parser.parse_args(["catalog", "function", "list", "--project", "p", "--schema", "s", "--prefix", "f", "--limit", "2", "--json"])
     assert args.prefix == "f"
     commands = {item["command"]: item for item in _command_manifest(parser)["commands"]}
-    for command in ("meta.list-functions", "meta.describe-function"):
+    for command in ("catalog.function.list", "catalog.function.describe"):
         effects = commands[command]["effects"]
         assert any(effect["scope"] == "remote" and effect["kind"] == "read" for effect in effects)
         assert not any(effect["target"] == "metadata_cache" for effect in effects)
         assert commands[command]["requirements"]["credentials"]["mode"] == "required"
-    assert "csv" in commands["meta.list-functions"]["output"]["formats"]
+    assert "csv" in commands["catalog.function.list"]["output"]["formats"]
 
 
 @pytest.mark.parametrize("output_format", ["json", "table", "csv", "ndjson"])
@@ -200,7 +200,7 @@ def test_cli_function_list_output_formats(monkeypatch, tmp_path, output_format):
     config = tmp_path / "config.yaml"
     config.write_text(f"default_project: p\nstate_file: {tmp_path / 'state.json'}\ncache_dir: {tmp_path / 'cache'}\naudit_log: {tmp_path / 'audit.jsonl'}\n")
     stdout, stderr = StringIO(), StringIO()
-    code = run(["--config", str(config), "--format", output_format, "meta", "list-functions", "--project", "p"], cwd=tmp_path, stdout=stdout, stderr=stderr)
+    code = run(["--config", str(config), "--format", output_format, "catalog", "function", "list", "--project", "p"], cwd=tmp_path, stdout=stdout, stderr=stderr)
     assert code == 0, stderr.getvalue()
     assert "normalize_phone" in stdout.getvalue()
     if output_format == "json":

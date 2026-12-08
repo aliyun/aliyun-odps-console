@@ -8,11 +8,11 @@ import pytest
 import requests
 import yaml
 
-from maxc_cli.auth_providers import auth_settings_available, resolve_auth_connection
+from maxc_cli.auth.providers import auth_settings_available, resolve_auth_connection
+from maxc_cli.auth.proxy import ProxyAccount
 from maxc_cli.cli import _command_manifest, build_parser, run
 from maxc_cli.config import load_config
 from maxc_cli.exceptions import ValidationError
-from maxc_cli.proxy_auth import ProxyAccount
 
 pytestmark = pytest.mark.unit
 

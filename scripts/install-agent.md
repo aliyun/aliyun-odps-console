@@ -336,9 +336,9 @@ Print a one-paragraph summary to the user with:
 3. The online readiness result from `maxc agent doctor --online --json`
 4. The Skill destination path from Phase 6
 5. Three suggested next commands:
-   - `maxc meta list-tables --json`
+   - `maxc catalog table list --json`
    - `maxc query "SELECT 1" --json`
-   - `maxc cache build --json`
+   - `maxc catalog cache build --json`
 
 ---
 

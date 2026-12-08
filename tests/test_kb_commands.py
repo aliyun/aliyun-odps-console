@@ -8,6 +8,9 @@ documented envelope keys, and that citations survive to the agent.
 
 from __future__ import annotations
 
+import json
+from io import StringIO
+
 import pytest
 
 pytestmark = pytest.mark.unit
@@ -324,7 +327,7 @@ def test_tool_level_error_does_not_read_as_success(tmp_path, monkeypatch) -> Non
 
 
 def test_transport_error_advises_against_negative_inference(tmp_path, monkeypatch) -> None:
-    from maxc_cli.backend.mcp import McpRequestError
+    from maxc_cli.backends.maxagent_mcp import McpRequestError
 
     app = _app(tmp_path, monkeypatch, mcp=McpConfig(enabled=True))
     monkeypatch.setattr(
@@ -369,14 +372,32 @@ def test_kb_commands_appear_in_manifest() -> None:
     manifest = _command_manifest(build_parser())
     by_command = {entry["command"]: entry for entry in manifest["commands"]}
 
-    assert {"kb.ask", "kb.search"} <= set(by_command)
-    for name in ("kb.ask", "kb.search"):
+    assert {name for name in by_command if name.startswith("knowledge.")} == {"knowledge.ask", "knowledge.search"}
+    assert not {"kb.ask", "kb.search", "kb.read"} & set(by_command)
+    for name in ("knowledge.ask", "knowledge.search"):
         entry = by_command[name]
         assert entry["requirements"]["credentials"]["mode"] == "required"
+        assert entry["requirements"]["network"]["mode"] == "required"
         assert entry["supports_json"] is True
-        targets = {effect["target"] for effect in entry["effects"]}
-        assert "maxcompute_knowledge_base" in targets
-        assert "catalog_mcp_access_token" in targets, "token mint is a remote effect agents must see"
+        assert {effect["target"] for effect in entry["effects"] if effect["scope"] == "remote"} == {
+            "maxcompute_knowledge_base", "catalog_mcp_access_token",
+        }
+
+
+@pytest.mark.parametrize("group", ["knowledge"])
+def test_knowledge_ask_keeps_the_invoked_group_in_output_and_follow_up(tmp_path, monkeypatch, group):
+    from maxc_cli.cli import build_parser
+
+    app = _app(tmp_path, monkeypatch, mcp=McpConfig(enabled=True))
+    stub = StubMcpClient(_wrap(_ask_structured()))
+    monkeypatch.setattr(app, "_mcp_client", lambda: stub)
+    args = build_parser().parse_args([group, "ask", "split size hint", "--json"])
+    stdout = StringIO()
+    args.handler(app, args, stdout)
+    result = json.loads(stdout.getvalue())
+    assert result["command"] == f"{group} ask"
+    assert f"{group}.search" in result["agent_hints"]["action_ids"]
+    assert stub.calls[0][0] == "maxcompute_kb_ask"
 
 
 def test_kb_positional_argument_is_required() -> None:
@@ -384,9 +405,9 @@ def test_kb_positional_argument_is_required() -> None:
 
     parser = build_parser()
     with pytest.raises(SystemExit):
-        parser.parse_args(["kb", "ask"])
+        parser.parse_args(["knowledge", "ask"])
     with pytest.raises(SystemExit):
-        parser.parse_args(["kb", "search"])
+        parser.parse_args(["knowledge", "search"])
 
 
 def test_kb_limit_rejects_non_positive() -> None:
@@ -394,7 +415,7 @@ def test_kb_limit_rejects_non_positive() -> None:
 
     parser = build_parser()
     with pytest.raises(SystemExit):
-        parser.parse_args(["kb", "search", "x", "--limit", "0"])
+        parser.parse_args(["knowledge", "search", "x", "--limit", "0"])
 
 
 def test_kb_flags_match_tool_vocabulary() -> None:
@@ -402,10 +423,10 @@ def test_kb_flags_match_tool_vocabulary() -> None:
     from maxc_cli.cli import build_parser
 
     parser = build_parser()
-    ask = parser.parse_args(["kb", "ask", "q", "--max-docs", "3", "--region", "cn-beijing"])
+    ask = parser.parse_args(["knowledge", "ask", "q", "--max-docs", "3", "--region", "cn-beijing"])
     assert (ask.question, ask.max_docs, ask.region) == ("q", 3, "cn-beijing")
 
-    search = parser.parse_args(["kb", "search", "q", "--limit", "2", "--context-lines", "1"])
+    search = parser.parse_args(["knowledge", "search", "q", "--limit", "2", "--context-lines", "1"])
     assert (search.query, search.limit, search.context_lines) == ("q", 2, 1)
 
 
@@ -420,7 +441,7 @@ def _envelope(tmp_path, monkeypatch, method, **kwargs):
 
 
 def test_markdown_render_keeps_answer_and_links(tmp_path, monkeypatch) -> None:
-    from maxc_cli.output import render_markdown
+    from maxc_cli.presentation.rendering import render_markdown
 
     rendered = render_markdown(_envelope(tmp_path, monkeypatch, "kb_ask", question="split size hint"))
 

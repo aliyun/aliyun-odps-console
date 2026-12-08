@@ -18,7 +18,7 @@ The following patterns error out on MaxCompute. Each entry includes the error co
 
 `odps.sql.validate.orderby.limit=true` is the default; when SQL contains `ORDER BY` it must be paired with `LIMIT`, otherwise submission validation fails. **Do not add a gratuitous `LIMIT` to queries that have no `ORDER BY` / no Top-N / no "max/min/ranking" semantics** — a stray `LIMIT` changes the result set size and breaks the user's intent. Disable the check via:
 
-- Project level: `SETPROJECT odps.sql.validate.orderby.limit=false;`
+- Project level: after authorization, use odpscmd or the project property API; `maxc query` cannot apply `SETPROJECT`.
 - Session level: `SET odps.sql.validate.orderby.limit=false;`
 
 Note: `ORDER BY` cannot coexist with `DISTRIBUTE BY` / `SORT BY`.

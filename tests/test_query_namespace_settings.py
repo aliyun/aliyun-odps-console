@@ -13,7 +13,7 @@ from odps.models.session.v1 import PUBLIC_SESSION_NAME, McqaV1Methods, SessionIn
 from odps.models.tasks import SQLCostTask, SQLTask
 from odps.rest import RestClient
 
-from maxc_cli.backend.query import QueryMixin
+from maxc_cli.backends.fe.query import QueryMixin
 from maxc_cli.exceptions import BackendConnectionError
 
 pytestmark = pytest.mark.unit
@@ -81,6 +81,34 @@ def test_absent_mode_keeps_the_tenant_default(captured_backend):
 
     assert tasks[0][1]["odps.namespace.schema"] == "true"
     assert tasks[0][1]["odps.default.schema"] == "default"
+
+
+def test_sql_timezone_reaches_real_pyodps_task_settings(captured_backend, monkeypatch):
+    from zoneinfo import ZoneInfo
+
+    backend, tasks = captured_backend
+    monkeypatch.setenv("TIMEZONE", "America/New_York")
+    reader_timezones = []
+
+    def read_result(instance, *, result_timezone, **kwargs):
+        reader_timezones.append(result_timezone)
+        return SimpleNamespace(extra_metadata={})
+
+    monkeypatch.setattr(backend, "_instance_to_query_result", read_result)
+    backend.execute_query("SELECT CURRENT_TIMEZONE();", project="test_project", max_rows=1, dry_run=False)
+    submitted = backend.submit_query(
+        "SET odps.sql.timezone=Asia/Shanghai; SET ODPS.SQL.TIMEZONE=UTC; SELECT CURRENT_TIMEZONE();",
+        project="test_project",
+    )
+    backend.explain_query(
+        "SET odps.sql.timezone=UTC; SELECT CURRENT_TIMEZONE();", project="test_project",
+    )
+    assert [settings["odps.sql.timezone"] for _, settings in tasks] == [
+        "America/New_York", "UTC", "UTC", "UTC",
+    ]
+    assert "ODPS.SQL.TIMEZONE" not in tasks[1][1]
+    assert submitted.sql_timezone == "UTC"
+    assert reader_timezones == [ZoneInfo("America/New_York")]
 
 
 @pytest.mark.parametrize("tenant_mode", ["false", "true"])

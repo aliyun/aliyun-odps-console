@@ -9,9 +9,9 @@ import pytest
 
 from maxc_cli.app import MaxCApp
 from maxc_cli.cli import _command_manifest, build_parser, run
+from maxc_cli.contracts.semantic import SemanticError, read_json, write_json
 from maxc_cli.exceptions import ValidationError
-from maxc_cli.semantic import SemanticError, read_json, write_json
-from maxc_cli.semantic_management import SemanticManager
+from maxc_cli.workflows.semantic_management import SemanticManager
 
 pytestmark = pytest.mark.unit
 
@@ -63,6 +63,16 @@ class Catalog:
             self.spec["published"] = {"revisionId": revision, "sourceRevisionId": draft["revisionId"], "source": "USER_DRAFT", "content": copy.deepcopy(draft["content"])}
             self.history[revision] = copy.deepcopy(self.spec)
             return copy.deepcopy(self.spec)
+        if suffix == ":applySystemSuggestions":
+            assert "sections" not in body
+            current = self.spec["draft"].get("userDraft", {})
+            assert body.get("expectedDraftRevisionId") == current.get("revisionId")
+            suggestions = self.spec["draft"]["systemSuggestions"]
+            assert body["expectedSuggestionsRevisionId"] == suggestions["revisionId"]
+            mask = body["updateMask"]
+            applied = {key.rsplit(".", 1)[-1]: suggestions["content"][key.rsplit(".", 1)[-1]] for key in mask}
+            self.spec["draft"]["userDraft"] = {"revisionId": "applied_1", "content": {**current.get("content", {}), **applied}}
+            return copy.deepcopy({**self.spec, "appliedUpdateMask": mask})
         if method == "DELETE":
             if params["expectedSemanticSpecId"] != self.spec["specId"]:
                 raise SemanticError("SEMANTIC_REVISION_CONFLICT", "recreated")
@@ -106,11 +116,156 @@ def test_roundtrip_first_draft_publish_and_immutable_export(package, tmp_path):
     assert "draft.userDraft.content.dataReferences" in plan["updateMask"]
     published = manager.execute("publish", name="sales", expected_spec_id="spec_1", expected_revision="r1", yes=True)
     assert published["publishedRevisionId"] == "published_1"
+    observed = manager.execute("get", name="sales", source="PUBLISHED", revision="published_1")
+    assert observed["provenance"] == {"sourceRevisionId": "r1"}
     target = tmp_path / "published.json"
     manager.execute("export", name="sales", source="PUBLISHED", revision="published_1", output=str(target))
     assert read_json(str(target))["content"] == doc["content"]
+    assert "provenance" not in read_json(str(target))
     assert manager.execute("delete", name="sales", expected_spec_id="spec_1", yes=True)["deleted"]
 
+
+def test_overview_and_section_metadata_preserve_exact_versions_without_draft_content(package):
+    backend, manager, _ = package
+    content = {"dataReferences": [{"project": "p", "table": "t"}],
+               "glossary": [{"term": "sales", "definition": "private term"}]}
+    backend.spec["draft"]["userDraft"] = {"revisionId": "draft_1", "content": content}
+    backend.spec["draft"]["systemSuggestions"] = {"revisionId": "system_1", "content": content}
+    backend.spec["published"] = {"revisionId": "published_1", "content": content}
+    overview = manager.execute("get", name="sales", overview=True, expected_spec_id="spec_1")["semantic_spec"]
+    assert overview["user_draft_revision_id"] == "draft_1"
+    assert overview["system_suggestions_revision_id"] == "system_1"
+    assert overview["published_revision_id"] == "published_1"
+    assert "content" not in overview
+    sections = manager.execute("get", name="sales", overview=True, metadata_only=True, sections="glossary")["sources"]
+    assert [row["revision_id"] for row in sections] == ["draft_1", "system_1", "published_1"]
+    assert all("content" not in row and row["sectionHashes"]["glossary"].startswith("sha256:") for row in sections)
+    with pytest.raises(ValidationError, match="across sources"):
+        manager.execute("get", name="sales", overview=True, source="USER_DRAFT")
+    result = manager.execute("get", name="sales", source="USER_DRAFT", sections="glossary", metadata_only=True)
+    assert result["revisionId"] == "draft_1"
+    assert "content" not in result
+
+
+def test_bounded_context_supplies_a_version_bound_cli_continuation(package):
+    backend, manager, _ = package
+    glossary = [{"term": "sales", "definition": "x" * 4000}]
+    backend.spec["published"] = {
+        "revisionId": "published_1",
+        "content": {"dataReferences": [{"project": "p", "schema": "s", "table": "t"}], "glossary": glossary},
+    }
+    backend.history["published_1"] = copy.deepcopy(backend.spec)
+
+    bounded = manager.execute("search-context", name="sales", max_tokens=500)["publishedContexts"][0]
+    assert bounded["complete"] is False
+    continuation = bounded["readNext"]
+    parsed = build_parser().parse_args(continuation["argv"][1:])
+    assert (parsed.namespace, parsed.name, parsed.expected_spec_id, parsed.revision) == (
+        "123456", "sales", "spec_1", "published_1",
+    )
+    assert parsed.sections == "glossary"
+    assert json.loads(parsed.section_hashes) == {"glossary": bounded["sectionHashes"]["glossary"]}
+    resumed = manager.execute("search-context", name=parsed.name, revision=parsed.revision,
+                              expected_spec_id=parsed.expected_spec_id, sections=parsed.sections,
+                              section_hashes=parsed.section_hashes, max_packages=parsed.max_packages,
+                              max_tokens=parsed.max_tokens)
+    assert resumed["incomplete"] is False
+    assert resumed["publishedContexts"][0]["content"]["glossary"] == glossary
+
+    backend.history["published_1"]["published"]["content"]["glossary"][0]["definition"] = "changed"
+    with pytest.raises(SemanticError) as error:
+        manager.execute("search-context", name=parsed.name, revision=parsed.revision,
+                        expected_spec_id=parsed.expected_spec_id, sections=parsed.sections,
+                        section_hashes=parsed.section_hashes, max_tokens=parsed.max_tokens)
+    assert error.value.error_code == "SEMANTIC_REVISION_CONFLICT"
+
+
+def test_oversized_context_section_stops_instead_of_returning_a_looping_continuation(package):
+    backend, manager, _ = package
+    backend.spec["published"] = {
+        "revisionId": "published_1", "content": {
+            "dataReferences": [{"project": "p", "schema": "s", "table": "t"}],
+            "glossary": [{"term": "large", "definition": "x" * 50000}],
+        },
+    }
+    backend.history["published_1"] = copy.deepcopy(backend.spec)
+    result = manager.execute("search-context", name="sales", sections="glossary", max_tokens=10000)
+    context = result["publishedContexts"][0]
+    assert result["incomplete"] is True
+    assert "readNext" not in context
+    assert context["continuationUnavailable"] == {
+        "code": "SEMANTIC_SECTION_EXCEEDS_MAX_BUDGET", "section": "glossary", "maxTokens": 10000,
+    }
+
+
+def test_apply_suggestions_names_full_update_mask_and_omits_first_draft_cas(package):
+    backend, manager, _ = package
+    backend.spec["draft"]["systemSuggestions"] = {
+        "revisionId": "generated_1",
+        "sourceJobId": "job_42",
+        "sourceDataScanName": "namespaces/123456/dataScans/sales_scan",
+        "content": {"dataReferences": [{"project": "p", "schema": "s", "table": "t"}],
+                    "glossary": [{"term": "sales", "definition": "source"}]},
+    }
+    evidence = manager.execute("get", name="sales", source="SYSTEM_SUGGESTIONS", metadata_only=True)
+    assert evidence["revisionId"] == "generated_1"
+    assert evidence["provenance"] == {"sourceJobId": "job_42", "sourceDataScanName": "namespaces/123456/dataScans/sales_scan"}
+    assert "content" not in evidence
+    observed = manager.execute(
+        "suggestions.apply", name="sales", expected_suggestions_revision="generated_1",
+        sections="dataReferences,glossary", yes=True,
+    )
+    assert observed["revisionId"] == "applied_1"
+    wire = next(call[4] for call in backend.calls if call[2] == ":applySystemSuggestions")
+    assert wire == {
+        "expectedSuggestionsRevisionId": "generated_1",
+        "updateMask": ["draft.userDraft.content.dataReferences", "draft.userDraft.content.glossary"],
+    }
+
+
+def test_apply_suggestions_rejects_a_replaced_package_before_write(package):
+    backend, manager, _ = package
+    backend.spec["specId"] = "new_spec"
+    backend.spec["draft"]["systemSuggestions"] = {
+        "revisionId": "generated_1", "content": {"dataReferences": backend.spec["dataScope"]["dataReferences"]},
+    }
+    with pytest.raises(SemanticError) as exc:
+        manager.execute("suggestions.apply", name="sales", expected_spec_id="spec_1",
+                        expected_suggestions_revision="generated_1", sections="dataReferences", yes=True)
+    assert exc.value.error_code == "SEMANTIC_REVISION_CONFLICT"
+    assert all(call[0] == "GET" for call in backend.calls)
+
+
+@pytest.mark.parametrize("changed_during", ["before_resume", "scan_lookup", "scan_write"])
+def test_generate_suggestions_checks_the_approved_package_id(package, changed_during):
+    backend, manager, _ = package
+    calls = []
+    if changed_during == "before_resume":
+        backend.spec["specId"] = "new_spec"
+
+    def scan(namespace, method, name=None, *, suffix="", params=None, body=None):
+        calls.append(method)
+        if changed_during == "scan_lookup" and method == "GET" or changed_during == "scan_write" and method == "POST":
+            backend.spec["specId"] = "new_spec"
+        return {
+            "scanName": "sales_scan", "namespaceId": namespace, "type": "SEMANTIC_DISCOVERY",
+            "source": {"semanticSpecRef": "namespaces/123456/semanticSpecs/sales"},
+            "execution": {"project": "test_project"}, "properties": {"autoCommit": True},
+            "jobId": "job_1",
+        }
+
+    backend.semantic_data_scan_request = scan
+    selection = "use-existing" if changed_during == "scan_lookup" else "create-new"
+    with pytest.raises(SemanticError) as exc:
+        manager.execute("suggestions.generate", name="sales", expected_spec_id="spec_1", selection=selection,
+                        data_scan_name="sales_scan", execution_project="test_project", yes=True)
+    if changed_during == "scan_write":
+        assert calls == ["POST"]
+        assert exc.value.error_code == "SEMANTIC_WRITE_UNCERTAIN"
+        assert exc.value.context == {"specId": "spec_1", "dataScanName": "sales_scan", "jobId": "job_1"}
+    else:
+        assert calls == (["GET"] if changed_during == "scan_lookup" else [])
+        assert exc.value.error_code == "SEMANTIC_REVISION_CONFLICT"
 
 def test_existing_draft_preserves_unedited_sections_and_nested_unknowns(package):
     backend, manager, path = package
@@ -255,6 +410,103 @@ def test_export_rejects_links_and_unapproved_overwrite(tmp_path):
         assert target.stat().st_mode & 0o077 == 0
 
 
+@pytest.mark.parametrize("page", [
+    {"semanticSpecs": [], "nextPageToken": None},
+    {"semanticSpecs": [], "nextPageToken": ""},
+    {"semanticSpecs": []},
+])
+def test_semantic_list_reports_an_empty_terminal_page(monkeypatch, page):
+    manager = SemanticManager(Catalog(), "123456")
+    monkeypatch.setattr(manager, "request", lambda *args, **kwargs: page)
+    assert manager.execute("list") == {**page, "pageItemCount": 0, "hasMore": False}
+
+
+def _semantic_app(backend):
+    app = object.__new__(MaxCApp)
+    app.backend = backend
+    app.log = lambda *args, **kwargs: None
+    return app
+
+
+def _publish_sales_context(backend):
+    backend.spec["published"] = {
+        "revisionId": "published_1",
+        "content": {
+            "dataReferences": [{"project": "p", "schema": "s", "table": "t"}],
+            "glossary": [{"term": "sales", "definition": "revenue"}],
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "case, options, warning, action_ids",
+    [
+        ("no-packages", {}, "No semantic packages", ["semantic.package.list"]),
+        ("query-miss", {"query": "absent"}, "matched the query", ["semantic.package.list"]),
+        (
+            "scope-miss",
+            {"query": "sales", "project": "other"},
+            "matched the requested table scope",
+            ["semantic.package.list", "semantic.context.search"],
+        ),
+    ],
+)
+def test_empty_context_search_returns_warning_and_structured_recovery(
+    monkeypatch, case, options, warning, action_ids,
+):
+    backend = Catalog()
+    if case == "no-packages":
+        original = backend.semantic_request
+
+        def empty_listing(namespace, method, name=None, **kwargs):
+            if name is None:
+                return {"semanticSpecs": []}
+            return original(namespace, method, name, **kwargs)
+
+        monkeypatch.setattr(backend, "semantic_request", empty_listing)
+        options = {"query": "sales", **options}
+    else:
+        _publish_sales_context(backend)
+
+    envelope = _semantic_app(backend).semantic_manage(
+        "search-context", namespace="123456", **options,
+    )
+    payload = envelope.to_dict()
+
+    assert envelope.status == "success"
+    assert envelope.data["publishedContexts"] == []
+    assert set(envelope.data) == {
+        "publishedContexts", "incomplete", "retrievalMethod", "budgetBytes", "usedBytes",
+    }
+    assert any(warning in item for item in payload["agent_hints"]["warnings"])
+    assert payload["agent_hints"]["action_ids"] == action_ids
+    actions = payload["agent_hints"]["actions"]
+    assert actions[0]["command"] == "maxc semantic package list --namespace 123456 --json"
+    if case == "scope-miss":
+        retry = actions[1]["command"]
+        assert retry.startswith("maxc semantic context search ")
+        assert "--query sales" in retry
+        assert "--namespace 123456" in retry
+        assert "--project" not in retry
+        assert "--schema" not in retry
+        assert "--table" not in retry
+
+
+def test_nonempty_context_search_keeps_data_and_adds_no_empty_recovery():
+    backend = Catalog()
+    _publish_sales_context(backend)
+
+    envelope = _semantic_app(backend).semantic_manage(
+        "search-context", namespace="123456", query="sales",
+    )
+    payload = envelope.to_dict()
+
+    assert envelope.status == "success"
+    assert len(envelope.data["publishedContexts"]) == 1
+    assert envelope.data["publishedContexts"][0]["content"]["glossary"][0]["term"] == "sales"
+    assert payload["agent_hints"] is None
+
+
 def test_cli_envelope_manifest_and_pagination(tmp_path, monkeypatch):
     import maxc_cli.cli as cli
     backend = Catalog()
@@ -266,22 +518,28 @@ def test_cli_envelope_manifest_and_pagination(tmp_path, monkeypatch):
         return app
     monkeypatch.setattr(cli, "MaxCApp", factory)
     out = StringIO()
-    assert run(["semantic", "list", "--namespace", "123456", "--page-token", "page_2", "--json"], cwd=tmp_path, stdout=out, stderr=StringIO()) == 0
+    assert run(["semantic", "package", "list", "--namespace", "123456", "--page-token", "page_2", "--json"], cwd=tmp_path, stdout=out, stderr=StringIO()) == 0
     result = json.loads(out.getvalue())
-    assert result["command"] == "semantic list" and result["status"] == "success"
+    assert result["command"] == "semantic package list" and result["status"] == "success"
     assert backend.calls[-1][3]["pageToken"] == "page_2"
+    assert result["data"]["pageItemCount"] == 1
+    assert result["data"]["hasMore"] is True
+    assert result["data"]["nextPageToken"] == "page_2"
     commands = {c["command"]: c for c in _command_manifest(build_parser())["commands"]}
     for name in ("create", "apply", "publish", "delete"):
-        assert commands["semantic." + name]["effect"] == "remote_write"
-    assert commands["semantic.export"]["effect"] == "local_write"
-    assert commands["semantic.export"]["output"]["rules"][0]["file_shape_contract"] == "semantic_document_file"
+        assert commands["semantic.package." + name]["effect"] == "remote_write"
+    for name in ("generate", "apply"):
+        flags = {flag for argument in commands["semantic.suggestions." + name]["arguments"] for flag in argument.get("flags", [])}
+        assert "--expected-spec-id" in flags
+    assert commands["semantic.package.export"]["effect"] == "local_write"
+    assert commands["semantic.package.export"]["output"]["rules"][0]["file_shape_contract"] == "semantic_document_file"
     output = tmp_path / "from-cli.json"
     out = StringIO()
-    assert run(["semantic", "export", "sales", "--namespace", "123456", "--output", str(output), "--json"], cwd=tmp_path, stdout=out, stderr=StringIO()) == 0
+    assert run(["semantic", "package", "export", "sales", "--namespace", "123456", "--output", str(output), "--json"], cwd=tmp_path, stdout=out, stderr=StringIO()) == 0
     assert json.loads(out.getvalue())["data"]["path"] == str(output)
     assert json.loads(output.read_text())["format"] == "maxc.semantic/v1"
-    assert commands["semantic.get"]["output"]["shape_contract"] == "structured"
-    assert commands["meta.semantic.get"]["network"] == "none"
+    assert commands["semantic.package.get"]["output"]["shape_contract"] == "structured"
+    assert commands["semantic.annotation.get"]["network"] == "none"
 
 
 def test_missing_namespace_is_one_json_failure(tmp_path, monkeypatch):
@@ -298,7 +556,7 @@ def test_missing_namespace_is_one_json_failure(tmp_path, monkeypatch):
         return app
     monkeypatch.setattr(cli, "MaxCApp", factory)
     out = StringIO()
-    assert run(["semantic", "list", "--json"], cwd=tmp_path, stdout=out, stderr=StringIO()) != 0
+    assert run(["semantic", "package", "list", "--json"], cwd=tmp_path, stdout=out, stderr=StringIO()) != 0
     assert json.loads(out.getvalue())["status"] == "failure"
 
 

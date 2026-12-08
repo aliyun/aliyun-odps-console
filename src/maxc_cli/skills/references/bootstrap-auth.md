@@ -5,7 +5,7 @@
 
 Append the session User-Agent declared in SKILL.md to each `{{cli}}` command
 that calls a cloud API: `--user-agent "$UA"`. Local help, `agent context`,
-`agent manifest`, `session show`, and `cache status` may omit it.
+`agent manifest`, `session show`, and `catalog cache status` may omit it.
 
 ## Start With The Effective Identity
 
@@ -123,7 +123,7 @@ A saved default project is optional. With an existing identity, pass the
 intended project on each data command, for example:
 
 ```bash
-{{cli}} query "SELECT 1" --project <project> --user-agent "$UA" --json
+{{cli}} query run "SELECT 1" --project <project> --user-agent "$UA" --json
 ```
 
 If neither `--project` nor a configured/environment default exists, the command
@@ -157,7 +157,7 @@ through the wrapper. Unknown regions require an endpoint from the user.
 | `configured=false` | Configure OAuth or the user-selected provider |
 | `validation_status=failed` | Read the warning and verify endpoint/profile |
 | wrong effective project | Inspect config sources and environment overrides |
-| `PERMISSION_DENIED` | Check the exact object with `auth can-i`; do not assume bad credentials |
+| `PERMISSION_DENIED` | Check the exact object with `permission can-i`; do not assume bad credentials |
 | OAuth callback timeout | Re-run once after checking local callback/browser access |
 | external helper failure | Run the approved helper through its owner workflow; do not expose its output |
 

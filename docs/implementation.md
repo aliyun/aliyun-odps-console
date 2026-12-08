@@ -19,7 +19,7 @@
 | `auth whoami/can-i` | 已实现 | `whoami` 输出脱敏身份摘要；`can-i` 使用 MaxCompute permission API 检查对象权限 |
 | `agent context/doctor/manifest` | 已实现 | 本地上下文、可选在线就绪检查、实时 parser 契约清单 |
 | `agent skill` | 已实现 | Skill 名为 `alibabacloud-maxcompute-cli`，支持 install/update/uninstall/list/diff/path |
-| `cache build/build-status/status/clear` | 已实现 | 覆盖元数据缓存 |
+| `meta cache build/build-status/status/clear` | 已实现 | 覆盖元数据缓存 |
 | `@natural` | 规划中 | 未实现 |
 | `agent plan` / `agent run` | 已移除 | 当前工作树不再暴露这些命令 |
 
@@ -196,15 +196,15 @@ CSV 回退 reader 没有总行数属性时，统计全部可访问记录后报�
 
 - `maxc auth login`
 - `maxc auth whoami`
-- `maxc auth can-i --table <table> --operation SELECT`
+- `maxc permission can-i --table <table> --operation SELECT`
 - `maxc query cost "SELECT ..."`
 - `maxc query explain "SELECT ..."`
 - `maxc query --page-size N --cursor <token>`
 - `maxc query --output file --output-format json|csv|ndjson|table`
-- `maxc meta search-columns <keyword>`
-- richer `maxc meta describe`
-- `maxc meta latest-partition <table>`
-- `maxc meta freshness <table>`
+- `maxc catalog column search <keyword>`
+- richer `maxc catalog table describe`
+- `maxc catalog partition latest <table>`
+- `maxc catalog table freshness <table>`
 - `maxc data sample <table> --partition <spec> --columns <col1,col2> --rows <n>`
 - `maxc data profile <table> --partition <spec>`
 - `maxc data upload <table> --file <path> --dry-run`
@@ -247,7 +247,7 @@ CSV 回退 reader 没有总行数属性时，统计全部可访问记录后报�
 {
   "id": "meta.describe",
   "title": "Describe table",
-  "command": "maxc meta describe my_table --json",
+  "command": "maxc catalog table describe my_table --json",
   "executable": true,
   "placeholders": {},
   "args_schema": {}

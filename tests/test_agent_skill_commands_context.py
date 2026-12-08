@@ -1,4 +1,4 @@
-"""Tests for maxc agent skill / agent context / agent skill install — blind-spot coverage."""
+"""Tests for maxc agent skill info / agent context / agent skill info install — blind-spot coverage."""
 
 import json
 from io import StringIO
@@ -36,31 +36,31 @@ def _run_cmd(config_path: Path, argv: list) -> tuple:
     return code, payload, err
 
 
-# ── agent skill ──────────────────────────────────────────────
+# ── agent skill info ──────────────────────────────────────────────
 
 class TestAgentSkill:
     def test_agent_skill_returns_success(self, tmp_path):
         config = _make_config(tmp_path)
-        code, payload, _ = _run_cmd(config, ["agent", "skill", "--json"])
+        code, payload, _ = _run_cmd(config, ["agent", "skill", "info", "--json"])
         assert code == 0, f"Expected 0, got {code}"
 
     def test_agent_skill_has_skill_path(self, tmp_path):
         config = _make_config(tmp_path)
-        _, payload, _ = _run_cmd(config, ["agent", "skill", "--json"])
+        _, payload, _ = _run_cmd(config, ["agent", "skill", "info", "--json"])
         assert "skill_path" in payload.get("data", {}), f"Missing skill_path: {payload.get('data', {})}"
 
     def test_agent_skill_file_exists(self, tmp_path):
         config = _make_config(tmp_path)
-        _, payload, _ = _run_cmd(config, ["agent", "skill", "--json"])
+        _, payload, _ = _run_cmd(config, ["agent", "skill", "info", "--json"])
         skill_path = payload["data"]["skill_path"]
         assert Path(skill_path).exists(), f"SKILL.md not found at {skill_path}"
 
     def test_agent_skill_has_metadata(self, tmp_path):
         config = _make_config(tmp_path)
-        _, payload, _ = _run_cmd(config, ["agent", "skill", "--json"])
+        _, payload, _ = _run_cmd(config, ["agent", "skill", "info", "--json"])
         data = payload.get("data", {})
         for key in ("name", "version", "category", "entry_point"):
-            assert key in data, f"Missing '{key}' in agent skill metadata: {data}"
+            assert key in data, f"Missing '{key}' in agent skill info metadata: {data}"
 
 
 # ── agent context enhanced ───────────────────────────────────
@@ -106,18 +106,18 @@ class TestAgentContextEnhanced:
 
         hints = payload["agent_hints"]
         actions = {item["id"]: item for item in hints["actions"]}
-        assert actions["agent.skill"]["executable"] is True
-        assert "--user-agent" not in actions["agent.skill"]["command"]
-        for action_id in ("meta.search", "meta.list-tables"):
+        assert actions["agent.skill.info"]["executable"] is True
+        assert "--user-agent" not in actions["agent.skill.info"]["command"]
+        for action_id in ("catalog.table.search", "catalog.table.list"):
             action_payload = actions[action_id]
             assert action_payload["executable"] is False
             assert "--user-agent <user_agent>" in action_payload["command"]
             assert action_payload["placeholders"]["user_agent"] == "<user_agent>"
-        assert hints["next_actions"] == [actions["agent.skill"]["command"]]
+        assert hints["next_actions"] == [actions["agent.skill.info"]["command"]]
 
     def test_context_no_backend_auth_status(self, tmp_path, monkeypatch):
         """A project/region alone is not authentication."""
-        from maxc_cli.helpers import ODPS_ENV_ALIASES
+        from maxc_cli.auth.settings import ODPS_ENV_ALIASES
 
         for aliases in ODPS_ENV_ALIASES.values():
             for name in aliases:
@@ -155,8 +155,8 @@ class TestAgentContextEnhanced:
         monkeypatch,
     ):
         """The wrapper hint affects local readiness only, never remote auth."""
+        from maxc_cli.auth.settings import ODPS_ENV_ALIASES, resolve_odps_settings
         from maxc_cli.config import load_config
-        from maxc_cli.helpers import ODPS_ENV_ALIASES, resolve_odps_settings
 
         config_path = _make_config(tmp_path)
         for aliases in ODPS_ENV_ALIASES.values():
@@ -205,12 +205,12 @@ class TestAgentNativeDiscovery:
         assert "agent.doctor" in commands
         assert "agent.manifest" in commands
         assert commands["agent.manifest"]["network"] == "none"
-        assert commands["cache.build-status"]["network"] == "none"
+        assert commands["catalog.cache.status"]["network"] == "none"
         # The summary is deliberately worst-case: ordinary SELECT remains
         # remote compute, while an explicitly authorized --force DDL/DML can
         # mutate remote data under the conditional effect below.
-        assert commands["query"]["effect"] == "remote_write"
-        assert commands["job.submit"]["effect"] == "remote_write"
+        assert commands["query.run"]["effect"] == "remote_write"
+        assert commands["query.submit"]["effect"] == "remote_write"
         assert commands["auth.login"]["network"] == "conditional"
         assert commands["auth.login"]["requirements"]["credentials"]["mode"] == "candidate"
         download_effects = commands["data.download"]["effects"]
@@ -257,12 +257,12 @@ class TestAgentNativeDiscovery:
             and effect["when"]["all"][0] == {"arg": "dry_run", "equals": False}
             for effect in upload_effects
         )
-        query_args = {item["name"]: item for item in commands["query"]["arguments"]}
+        query_args = {item["name"]: item for item in commands["query.run"]["arguments"]}
         assert query_args["force"]["help"].startswith("Allow one explicitly authorized")
         assert query_args["force"]["visibility"] == "public"
         assert query_args["force"]["agent_allowed"] is True
         query_mutation = next(
-            effect for effect in commands["query"]["effects"]
+            effect for effect in commands["query.run"]["effects"]
             if effect["kind"] == "data_mutation"
         )
         assert query_mutation["agent_allowed"] is True
@@ -275,7 +275,7 @@ class TestAgentNativeDiscovery:
             ]
         }
         submit_mutation = next(
-            effect for effect in commands["job.submit"]["effects"]
+            effect for effect in commands["query.submit"]["effects"]
             if effect["kind"] == "data_mutation"
         )
         assert submit_mutation["when"] == {
@@ -284,13 +284,13 @@ class TestAgentNativeDiscovery:
                 {"arg": "dry_run", "equals": False},
             ]
         }
-        assert "csv" in commands["query"]["output"]["formats"]
-        assert "csv" not in commands["job.submit"]["output"]["formats"]
+        assert "csv" in commands["query.run"]["output"]["formats"]
+        assert "csv" not in commands["query.submit"]["output"]["formats"]
         download_args = {item["name"]: item for item in commands["data.download"]["arguments"]}
         assert download_args["overwrite"]["takes_value"] is False
 
     def test_doctor_local_separates_config_from_network_readiness(self, tmp_path, monkeypatch):
-        from maxc_cli.helpers import ODPS_ENV_ALIASES
+        from maxc_cli.auth.settings import ODPS_ENV_ALIASES
 
         for aliases in ODPS_ENV_ALIASES.values():
             for name in aliases:
@@ -309,37 +309,11 @@ class TestAgentNativeDiscovery:
 
 # ── --mode deprecation ───────────────────────────────────────
 
-class TestQueryModeDeprecation:
-    def test_mode_flag_still_accepted(self, tmp_path):
-        """--mode run should still work for backward compatibility."""
-        config = _make_config(tmp_path)
-        code, payload, _ = _run_cmd(config, ["query", "SELECT 1", "--mode", "run", "--json"])
-        # argparse errors produce no JSON envelope; a non-empty payload means argparse accepted --mode
-        assert payload, "--mode should not cause argparse error (expected JSON envelope)"
-
-    def test_mode_cost_still_works(self, tmp_path):
-        """--mode cost should still work and trigger deprecation warning."""
-        config = _make_config(tmp_path)
-        code, payload, _ = _run_cmd(config, ["query", "SELECT 1", "--mode", "cost", "--json"])
-        # argparse errors produce no JSON envelope; a non-empty payload means argparse accepted --mode
-        assert payload, "--mode cost should not cause argparse error (expected JSON envelope)"
-
-    def test_mode_hidden_from_help(self, tmp_path):
-        """--mode should be suppressed from --help output."""
-        import argparse
-
-        from maxc_cli.cli import build_parser
-        parser = build_parser()
-        query_parser = None
-        for action in parser._subparsers._actions:
-            if hasattr(action, 'choices') and action.choices and 'query' in action.choices:
-                query_parser = action.choices['query']
-                break
-        assert query_parser is not None, "query subparser not found"
-        mode_actions = [a for a in query_parser._actions if '--mode' in getattr(a, 'option_strings', [])]
-        assert len(mode_actions) > 0, "--mode should still exist as an argument"
-        assert mode_actions[0].help == argparse.SUPPRESS, \
-            f"--mode help should be SUPPRESS, got: {mode_actions[0].help!r}"
+def test_retired_query_mode_option_fails_before_execution(tmp_path):
+    config = _make_config(tmp_path)
+    result, payload, _ = _run_cmd(config, ["query", "run", "SELECT 1", "--mode", "cost", "--json"])
+    assert result == 2
+    assert payload["error"]["code"] == "ARGUMENT_ERROR"
 
 
 # ── Backend docstring consistency ────────────────────────────
@@ -348,11 +322,11 @@ class TestBackendDocstrings:
     """Ensure all backend public methods have structured docstrings."""
 
     @pytest.mark.parametrize("mixin_path", [
-        "maxc_cli.backend.query.QueryMixin",
-        "maxc_cli.backend.job.JobMixin",
-        "maxc_cli.backend.meta.MetaMixin",
-        "maxc_cli.backend.data.DataMixin",
-        "maxc_cli.backend.auth.AuthMixin",
+        "maxc_cli.backends.fe.query.QueryMixin",
+        "maxc_cli.backends.fe.job.JobMixin",
+        "maxc_cli.backends.fe.meta.MetaMixin",
+        "maxc_cli.backends.tunnel.data.DataMixin",
+        "maxc_cli.backends.fe.auth.AuthMixin",
     ])
     def test_public_methods_have_docstrings(self, mixin_path):
         import importlib
@@ -368,11 +342,11 @@ class TestBackendDocstrings:
                 assert doc and doc.strip(), f"{mixin_path}.{name} missing docstring"
 
     @pytest.mark.parametrize("mixin_path", [
-        "maxc_cli.backend.query.QueryMixin",
-        "maxc_cli.backend.job.JobMixin",
-        "maxc_cli.backend.meta.MetaMixin",
-        "maxc_cli.backend.data.DataMixin",
-        "maxc_cli.backend.auth.AuthMixin",
+        "maxc_cli.backends.fe.query.QueryMixin",
+        "maxc_cli.backends.fe.job.JobMixin",
+        "maxc_cli.backends.fe.meta.MetaMixin",
+        "maxc_cli.backends.tunnel.data.DataMixin",
+        "maxc_cli.backends.fe.auth.AuthMixin",
     ])
     def test_docstrings_have_args_section(self, mixin_path):
         """All public method docstrings that take parameters should have Args: section."""
@@ -397,10 +371,10 @@ class TestBackendDocstrings:
                         f"{mixin_path}.{name} takes params {params_beyond_self} but docstring missing Args: section"
 
 
-# ── agent skill install ──────────────────────────────────────────────────────
+# ── agent skill info install ──────────────────────────────────────────────────────
 
 class TestAgentInstallSkill:
-    """Tests for maxc agent skill install command."""
+    """Tests for maxc agent skill info install command."""
 
     @pytest.fixture(autouse=True)
     def _isolated_skill_home(self, monkeypatch, tmp_path):
@@ -409,7 +383,7 @@ class TestAgentInstallSkill:
         These tests exercise destructive install/update behavior.  They must
         never resolve platform targets from the developer's real HOME.
         """
-        from maxc_cli import agent_platforms
+        from maxc_cli.workflows import skill_platforms as agent_platforms
 
         real_home = Path.home().resolve()
         real_targets = {p.install_root.resolve() for p in agent_platforms.all_platforms()
@@ -428,7 +402,7 @@ class TestAgentInstallSkill:
 
     def test_default_install_targets_never_use_real_home(self, _isolated_skill_home):
         """Regression guard: install tests may only write below their fake HOME."""
-        from maxc_cli import agent_platforms
+        from maxc_cli.workflows import skill_platforms as agent_platforms
 
         real_home = _isolated_skill_home["real_home"]
         fake_home = _isolated_skill_home["fake_home"]

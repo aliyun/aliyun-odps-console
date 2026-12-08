@@ -14,7 +14,7 @@ import pytest
 pytestmark = pytest.mark.unit
 import yaml
 
-import maxc_cli.backend as backend_module
+import maxc_cli.auth.settings as backend_module
 from maxc_cli.cli import run
 
 
@@ -506,7 +506,7 @@ def test_auth_login_picker_selects_project_and_derives_endpoint(
     """auth_login without --project but with TTY pops the picker."""
     clear_odps_env(monkeypatch)
     isolate_home(monkeypatch, tmp_path)
-    from maxc_cli import catalog_bootstrap as cb
+    from maxc_cli.auth import catalog_bootstrap as cb
 
     monkeypatch.setattr(cb, "build_bootstrap_odps", lambda **kw: object())
     monkeypatch.setattr(
@@ -544,7 +544,7 @@ def test_auth_login_picker_skipped_when_project_provided(
     """Explicit --project must skip the picker even with TTY."""
     clear_odps_env(monkeypatch)
     isolate_home(monkeypatch, tmp_path)
-    from maxc_cli import catalog_bootstrap as cb
+    from maxc_cli.auth import catalog_bootstrap as cb
 
     called = []
     monkeypatch.setattr(
@@ -576,7 +576,7 @@ def test_auth_login_picker_falls_back_to_prompt_when_catalog_fails(
     """If catalog raises, fall back to today's behavior: prompt for project."""
     clear_odps_env(monkeypatch)
     isolate_home(monkeypatch, tmp_path)
-    from maxc_cli import catalog_bootstrap as cb
+    from maxc_cli.auth import catalog_bootstrap as cb
 
     def _boom(**kw):
         raise RuntimeError("catalog unreachable")
@@ -613,7 +613,7 @@ def test_auth_login_picker_runs_when_project_in_env_without_from_env(
     # Set MAXCOMPUTE_PROJECT *after* clear_odps_env so it survives into the test.
     monkeypatch.setenv("MAXCOMPUTE_PROJECT", "env_proj")
 
-    from maxc_cli import catalog_bootstrap as cb
+    from maxc_cli.auth import catalog_bootstrap as cb
 
     called = []
     monkeypatch.setattr(
@@ -681,7 +681,7 @@ def test_auth_login_reselect_forces_picker_even_with_existing_config(
     """--reselect must ignore a previously saved auth.project and re-open the picker."""
     clear_odps_env(monkeypatch)
     isolate_home(monkeypatch, tmp_path)
-    from maxc_cli import catalog_bootstrap as cb
+    from maxc_cli.auth import catalog_bootstrap as cb
 
     # Pre-seed an existing config with auth.project=old_proj.
     config_path = tmp_path / "login.yaml"
@@ -728,7 +728,7 @@ def test_auth_login_reselect_with_no_picker_skips_picker(
     """--no-picker wins over --reselect: the picker is NOT invoked."""
     clear_odps_env(monkeypatch)
     isolate_home(monkeypatch, tmp_path)
-    from maxc_cli import catalog_bootstrap as cb
+    from maxc_cli.auth import catalog_bootstrap as cb
 
     # Pre-seed an existing config with auth.project=old_proj.
     config_path = tmp_path / "login.yaml"
@@ -779,7 +779,7 @@ def test_auth_login_non_tty_returns_pending_project_list(
     """Non-TTY + no --project returns pending envelope with project list."""
     clear_odps_env(monkeypatch)
     isolate_home(monkeypatch, tmp_path)
-    from maxc_cli import catalog_bootstrap as cb
+    from maxc_cli.auth import catalog_bootstrap as cb
 
     monkeypatch.setattr(cb, "build_bootstrap_odps", lambda **kw: object())
     monkeypatch.setattr(
@@ -845,7 +845,7 @@ def test_auth_login_non_tty_catalog_failure_falls_through(
     """Non-TTY + catalog failure falls through to existing behavior (validation error)."""
     clear_odps_env(monkeypatch)
     isolate_home(monkeypatch, tmp_path)
-    from maxc_cli import catalog_bootstrap as cb
+    from maxc_cli.auth import catalog_bootstrap as cb
 
     def _boom(**kw):
         raise RuntimeError("catalog unreachable")
@@ -875,7 +875,7 @@ def test_auth_login_non_tty_no_picker_skips_catalog(
     """Non-TTY + --no-picker must NOT try the catalog listing."""
     clear_odps_env(monkeypatch)
     isolate_home(monkeypatch, tmp_path)
-    from maxc_cli import catalog_bootstrap as cb
+    from maxc_cli.auth import catalog_bootstrap as cb
 
     called = []
     monkeypatch.setattr(
@@ -939,7 +939,7 @@ allowed_operations:
 
 
 def test_cache_status_works_without_auth(tmp_path: 'Path', monkeypatch) -> 'None':
-    """cache.status only reads the local SQLite cache; it must not require auth."""
+    """meta.cache.status only reads the local SQLite cache; it must not require auth."""
     clear_odps_env(monkeypatch)
     isolate_home(monkeypatch, tmp_path)
 
@@ -959,11 +959,11 @@ allowed_operations:
     code, payload, _ = run_json_command(
         tmp_path,
         config_path,
-        ["cache", "status", "--json"],
+        ["catalog", "cache", "status", "--json"],
     )
 
     assert code == 0
-    assert payload["command"] == "cache status"
+    assert payload["command"] == "catalog cache status"
     assert payload["status"] == "success"
     assert "table_count" in payload["data"]
 
@@ -1467,7 +1467,7 @@ def test_session_show_does_not_expose_override_path(tmp_path: 'Path', monkeypatc
 
 
 def test_session_unset_removes_keys_from_global_config(tmp_path: 'Path', monkeypatch) -> None:
-    """session unset should strip default_project/default_schema from ~/.maxc/config.yaml."""
+    """session reset should strip default_project/default_schema from ~/.maxc/config.yaml."""
     clear_odps_env(monkeypatch)
     isolate_home(monkeypatch, tmp_path)
 
@@ -1483,7 +1483,7 @@ def test_session_unset_removes_keys_from_global_config(tmp_path: 'Path', monkeyp
     )
 
     code, payload, _ = run_json_command(
-        tmp_path, None, ["session", "unset", "--json"],
+        tmp_path, None, ["session", "reset", "--json"],
     )
     assert code == 0
     assert payload["status"] == "success"
@@ -1697,7 +1697,7 @@ def test_data_profile_not_found_returns_structured_error(
 def test_meta_describe_not_found_returns_structured_error(
     tmp_path: 'Path', monkeypatch
 ) -> None:
-    """ODPS NoSuchObject from meta describe must produce a structured envelope."""
+    """ODPS NoSuchObject from catalog table describe must produce a structured envelope."""
     clear_odps_env(monkeypatch)
     isolate_home(monkeypatch, tmp_path)
     import odps
@@ -1705,7 +1705,7 @@ def test_meta_describe_not_found_returns_structured_error(
 
     config_path = _make_config_with_odps(tmp_path)
     code, payload, _ = run_json_command(
-        tmp_path, config_path, ["meta", "describe", "nonexistent_table", "--json"],
+        tmp_path, config_path, ["catalog", "table", "describe", "nonexistent_table", "--json"],
     )
 
     assert code != 0
@@ -1797,12 +1797,11 @@ def test_unexpected_exception_returns_structured_error(
     config_path = _make_config_with_odps(tmp_path)
 
     # Monkeypatch the handler to raise an unexpected error
-    import maxc_cli.cli as cli_module
 
     def _exploding_handler(*a, **kw):
         raise RuntimeError("something completely unexpected")
 
-    monkeypatch.setattr(cli_module, "_handle_data_profile", _exploding_handler)
+    monkeypatch.setattr("maxc_cli.commands.data._handle_data_profile", _exploding_handler)
 
     code, payload, _ = run_json_command(
         tmp_path, config_path, ["data", "profile", "some_table", "--json"],
@@ -1825,12 +1824,11 @@ def test_unexpected_exception_renders_markdown_without_json_flag(
 
     config_path = _make_config_with_odps(tmp_path)
 
-    import maxc_cli.cli as cli_module
 
     def _exploding_handler(*a, **kw):
         raise RuntimeError("something completely unexpected")
 
-    monkeypatch.setattr(cli_module, "_handle_data_profile", _exploding_handler)
+    monkeypatch.setattr("maxc_cli.commands.data._handle_data_profile", _exploding_handler)
 
     stdout = StringIO()
     stderr = StringIO()
@@ -1920,7 +1918,7 @@ class _SchemaAwareODPS(FakeODPS):
 def test_meta_list_tables_passes_schema_to_backend(
     tmp_path: 'Path', monkeypatch
 ) -> None:
-    """meta list-tables --schema should list tables from the specified schema."""
+    """catalog table list --schema should list tables from the specified schema."""
     clear_odps_env(monkeypatch)
     isolate_home(monkeypatch, tmp_path)
     import odps
@@ -1929,7 +1927,7 @@ def test_meta_list_tables_passes_schema_to_backend(
     config_path = _make_config_with_odps(tmp_path)
     code, payload, _ = run_json_command(
         tmp_path, config_path,
-        ["meta", "list-tables", "--schema", "california_schools", "--json"],
+        ["catalog", "table", "list", "--schema", "california_schools", "--json"],
     )
 
     assert code == 0
@@ -1941,7 +1939,7 @@ def test_meta_list_tables_passes_schema_to_backend(
 def test_meta_list_tables_without_schema_uses_default(
     tmp_path: 'Path', monkeypatch
 ) -> None:
-    """meta list-tables without --schema should list tables from default schema."""
+    """catalog table list without --schema should list tables from default schema."""
     clear_odps_env(monkeypatch)
     isolate_home(monkeypatch, tmp_path)
     import odps
@@ -1950,7 +1948,7 @@ def test_meta_list_tables_without_schema_uses_default(
     config_path = _make_config_with_odps(tmp_path)
     code, payload, _ = run_json_command(
         tmp_path, config_path,
-        ["meta", "list-tables", "--json"],
+        ["catalog", "table", "list", "--json"],
     )
 
     assert code == 0
@@ -1971,7 +1969,7 @@ def test_cache_build_passes_schema_to_backend(
     config_path = _make_config_with_odps(tmp_path)
     code, payload, _ = run_json_command(
         tmp_path, config_path,
-        ["cache", "build", "--schema", "california_schools", "--json"],
+        ["catalog", "cache", "build", "--schema", "california_schools", "--json"],
     )
 
     assert code == 0
@@ -1985,15 +1983,15 @@ def test_cache_build_routes_project_and_schema_end_to_end(tmp_path, monkeypatch)
 
     Regression: list_tables/describe_table ignored --project (read the default
     project) and the cache write always used schema_name="default", so
-    `cache build --project X --schema S` populated the wrong namespace with the
-    default project's tables, and `cache status --project X --schema S` found
+    `catalog cache build --project X --schema S` populated the wrong namespace with the
+    default project's tables, and `catalog cache status --project X --schema S` found
     nothing.
     """
     clear_odps_env(monkeypatch)
     isolate_home(monkeypatch, tmp_path)
     import odps
 
-    from maxc_cli.backend.meta import MetaMixin
+    from maxc_cli.backends.fe.meta import MetaMixin
     from maxc_cli.config import TableColumn, TableDefinition
 
     monkeypatch.setattr(odps, "ODPS", FakeODPS)
@@ -2021,7 +2019,7 @@ def test_cache_build_routes_project_and_schema_end_to_end(tmp_path, monkeypatch)
 
     code, payload, _ = run_json_command(
         tmp_path, config_path,
-        ["cache", "build", "--project", "other_proj", "--schema", "myschema", "--json"],
+        ["catalog", "cache", "build", "--project", "other_proj", "--schema", "myschema", "--json"],
     )
     assert code == 0, payload
     assert payload["data"]["cached_tables"] == 2
@@ -2034,7 +2032,7 @@ def test_cache_build_routes_project_and_schema_end_to_end(tmp_path, monkeypatch)
     # Cache rows landed under (other_proj, myschema) — not the default schema.
     code2, status_payload, _ = run_json_command(
         tmp_path, config_path,
-        ["cache", "status", "--project", "other_proj", "--schema", "myschema", "--json"],
+        ["catalog", "cache", "status", "--project", "other_proj", "--schema", "myschema", "--json"],
     )
     assert code2 == 0, status_payload
     assert status_payload["data"]["table_count"] == 2
@@ -2042,7 +2040,7 @@ def test_cache_build_routes_project_and_schema_end_to_end(tmp_path, monkeypatch)
     # And nothing leaked into the default schema for this project.
     code3, default_payload, _ = run_json_command(
         tmp_path, config_path,
-        ["cache", "status", "--project", "other_proj", "--schema", "default", "--json"],
+        ["catalog", "cache", "status", "--project", "other_proj", "--schema", "default", "--json"],
     )
     assert code3 == 0, default_payload
     assert default_payload["data"]["table_count"] == 0
@@ -2051,7 +2049,7 @@ def test_cache_build_routes_project_and_schema_end_to_end(tmp_path, monkeypatch)
 def test_meta_search_passes_schema_to_backend(
     tmp_path: 'Path', monkeypatch
 ) -> None:
-    """meta search --schema should search tables in the specified schema."""
+    """catalog table search --schema should search tables in the specified schema."""
     clear_odps_env(monkeypatch)
     isolate_home(monkeypatch, tmp_path)
     import odps
@@ -2060,7 +2058,7 @@ def test_meta_search_passes_schema_to_backend(
     config_path = _make_config_with_odps(tmp_path)
     code, payload, _ = run_json_command(
         tmp_path, config_path,
-        ["meta", "search", "frpm", "--schema", "california_schools", "--json"],
+        ["catalog", "table", "search", "frpm", "--schema", "california_schools", "--json"],
     )
 
     assert code == 0
@@ -2074,10 +2072,10 @@ def test_catalog_search_tables_scopes_to_explicit_project():
     """catalog_search_tables(project=X) must scope the REST query to X.
 
     Regression: the Catalog path hard-coded config.default_project, so
-    `meta search --project other_proj` silently searched the default project
+    `catalog table search --project other_proj` silently searched the default project
     (the Catalog path takes priority over cache/live fallbacks).
     """
-    from maxc_cli.backend.odps import OdpsBackend
+    from maxc_cli.bootstrap import OdpsBackend
 
     captured: dict = {}
 
@@ -2107,7 +2105,7 @@ def test_catalog_search_tables_scopes_to_explicit_project():
 
 def test_catalog_search_tables_defaults_to_config_project():
     """Without an explicit project, the Catalog query falls back to default."""
-    from maxc_cli.backend.odps import OdpsBackend
+    from maxc_cli.bootstrap import OdpsBackend
 
     captured: dict = {}
 
@@ -2134,7 +2132,7 @@ def test_catalog_search_tables_defaults_to_config_project():
 def test_meta_search_columns_passes_schema_to_backend(
     tmp_path: 'Path', monkeypatch
 ) -> None:
-    """meta search-columns --schema should search in the specified schema."""
+    """catalog column search --schema should search in the specified schema."""
     clear_odps_env(monkeypatch)
     isolate_home(monkeypatch, tmp_path)
     import odps
@@ -2145,7 +2143,7 @@ def test_meta_search_columns_passes_schema_to_backend(
     # but verify it runs without error and uses the right schema
     code, payload, _ = run_json_command(
         tmp_path, config_path,
-        ["meta", "search-columns", "nonexistent", "--schema", "california_schools", "--json"],
+        ["catalog", "column", "search", "nonexistent", "--schema", "california_schools", "--json"],
     )
 
     assert code == 0
@@ -2168,7 +2166,7 @@ def _install_data_doubles(
     """
     import odps
 
-    from maxc_cli.backend.meta import MetaMixin
+    from maxc_cli.backends.fe.meta import MetaMixin
     from maxc_cli.config import TableColumn, TableDefinition
 
     monkeypatch.setattr(odps, "ODPS", FakeODPS)
@@ -2209,7 +2207,7 @@ def test_cli_data_upload_appends_csv_to_partitioned_table(tmp_path, monkeypatch)
 
     code, payload, _ = run_json_command(
         tmp_path, config_path,
-        ["data", "upload", "proj.sch.tbl",
+        ["data", "upload", "proj.sch.tbl", "--allow-write",
          "--file", str(csv_path),
          "--partition", "ds=20260508",
          "--json"],
@@ -2249,7 +2247,7 @@ def test_cli_data_upload_overwrite_partition(tmp_path, monkeypatch):
 
     code, payload, _ = run_json_command(
         tmp_path, config_path,
-        ["data", "upload", "proj.sch.tbl",
+        ["data", "upload", "proj.sch.tbl", "--allow-write",
          "--file", str(csv_path),
          "--partition", "ds=20260508",
          "--overwrite", "--json"],
@@ -2371,7 +2369,7 @@ def test_cli_data_upload_rejects_missing_partition_for_partitioned_table(tmp_pat
 
     code, payload, _ = run_json_command(
         tmp_path, config_path,
-        ["data", "upload", "proj.sch.tbl",
+        ["data", "upload", "proj.sch.tbl", "--allow-write",
          "--file", str(csv_path), "--json"],
     )
     assert code != 0
@@ -2393,7 +2391,7 @@ def test_cli_data_upload_rejects_unsupported_complex_type(tmp_path, monkeypatch)
 
     code, payload, _ = run_json_command(
         tmp_path, config_path,
-        ["data", "upload", "proj.sch.tbl",
+        ["data", "upload", "proj.sch.tbl", "--allow-write",
          "--file", str(csv_path), "--json"],
     )
     assert code != 0
@@ -2411,7 +2409,7 @@ def test_cli_data_upload_bad_row_is_rejected_before_session_creation(tmp_path, m
 
     code, payload, _ = run_json_command(
         tmp_path, config_path,
-        ["data", "upload", "proj.sch.tbl",
+        ["data", "upload", "proj.sch.tbl", "--allow-write",
          "--file", str(csv_path), "--json"],
     )
     assert code != 0
@@ -2434,7 +2432,7 @@ def test_cli_data_upload_no_header_uses_ordinal_mapping(tmp_path, monkeypatch):
 
     code, payload, _ = run_json_command(
         tmp_path, config_path,
-        ["data", "upload", "proj.sch.tbl",
+        ["data", "upload", "proj.sch.tbl", "--allow-write",
          "--file", str(csv_path), "--no-header", "--json"],
     )
     assert code == 0, payload
@@ -2451,7 +2449,7 @@ def test_cli_data_upload_empty_file_commits_zero_rows(tmp_path, monkeypatch):
 
     code, payload, _ = run_json_command(
         tmp_path, config_path,
-        ["data", "upload", "proj.sch.tbl",
+        ["data", "upload", "proj.sch.tbl", "--allow-write",
          "--file", str(csv_path), "--json"],
     )
     assert code == 0, payload
@@ -2470,7 +2468,7 @@ def test_cli_data_upload_extra_header_columns_warning(tmp_path, monkeypatch):
 
     code, payload, _ = run_json_command(
         tmp_path, config_path,
-        ["data", "upload", "proj.sch.tbl",
+        ["data", "upload", "proj.sch.tbl", "--allow-write",
          "--file", str(csv_path), "--json"],
     )
     assert code == 0, payload
@@ -2493,7 +2491,7 @@ def test_cli_data_upload_rejects_unknown_partition_key(tmp_path, monkeypatch):
 
     code, payload, _ = run_json_command(
         tmp_path, config_path,
-        ["data", "upload", "proj.sch.tbl",
+        ["data", "upload", "proj.sch.tbl", "--allow-write",
          "--file", str(csv_path),
          "--partition", "wrong=1", "--json"],
     )
@@ -2579,7 +2577,7 @@ def test_cli_data_upload_routes_tunnel_to_explicit_project(tmp_path, monkeypatch
 
     code, payload, _ = run_json_command(
         tmp_path, config_path,
-        ["data", "upload", "sch.tbl",
+        ["data", "upload", "sch.tbl", "--allow-write",
          "--file", str(csv_path),
          "--partition", "ds=20260508",
          "--project", "other_proj",
@@ -2721,8 +2719,8 @@ def test_bare_maxc_no_auth_tty_redirects_to_login(tmp_path: 'Path', monkeypatch)
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
 
     import maxc_cli.app as app_module
-    import maxc_cli.oauth as oauth_module
-    from maxc_cli import catalog_bootstrap as cb
+    import maxc_cli.auth.oauth as oauth_module
+    from maxc_cli.auth import catalog_bootstrap as cb
     monkeypatch.setattr(
         oauth_module,
         "start_oauth_flow",
@@ -2741,7 +2739,7 @@ def test_bare_maxc_no_auth_tty_redirects_to_login(tmp_path: 'Path', monkeypatch)
         lambda odps: [cb.ProjectInfo("auto_proj", "cn-shanghai", "ALIYUN$x", True, "")],
     )
     # Skip remote validation
-    monkeypatch.setattr(app_module, "resolve_auth_connection", lambda *a, **kw: None)
+    monkeypatch.setattr("maxc_cli.workflows.authentication.resolve_auth_connection", lambda *a, **kw: None)
     monkeypatch.setattr(
         app_module.MaxCApp, "_validate_auth_config",
         lambda self, auth: (
@@ -2783,7 +2781,7 @@ def test_query_no_auth_non_tty_no_redirect(tmp_path: 'Path', monkeypatch) -> Non
 
     code, payload, _ = run_json_command(
         tmp_path, config_path,
-        ["query", "SELECT 1", "--json"],
+        ["query", "run", "SELECT 1", "--json"],
     )
     assert code != 0
     assert payload["status"] == "failure"
@@ -2795,7 +2793,7 @@ def test_session_show_no_auth_no_redirect(tmp_path: 'Path', monkeypatch) -> None
     isolate_home(monkeypatch, tmp_path)
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
 
-    from maxc_cli import catalog_bootstrap as cb
+    from maxc_cli.auth import catalog_bootstrap as cb
     catalog_called = []
     monkeypatch.setattr(
         cb, "list_all_projects",
@@ -2840,8 +2838,8 @@ def test_query_no_auth_tty_redirects_then_runs(tmp_path: 'Path', monkeypatch) ->
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
 
     import maxc_cli.app as app_module
-    import maxc_cli.oauth as oauth_module
-    from maxc_cli import catalog_bootstrap as cb
+    import maxc_cli.auth.oauth as oauth_module
+    from maxc_cli.auth import catalog_bootstrap as cb
     monkeypatch.setattr(
         oauth_module,
         "start_oauth_flow",
@@ -2860,7 +2858,7 @@ def test_query_no_auth_tty_redirects_then_runs(tmp_path: 'Path', monkeypatch) ->
         lambda odps: [cb.ProjectInfo("after_login_proj", "cn-shanghai", "ALIYUN$x", True, "")],
     )
     # Skip remote validation during auth login
-    monkeypatch.setattr(app_module, "resolve_auth_connection", lambda *a, **kw: None)
+    monkeypatch.setattr("maxc_cli.workflows.authentication.resolve_auth_connection", lambda *a, **kw: None)
     monkeypatch.setattr(
         app_module.MaxCApp, "_validate_auth_config",
         lambda self, auth: (
@@ -2877,8 +2875,6 @@ def test_query_no_auth_tty_redirects_then_runs(tmp_path: 'Path', monkeypatch) ->
     monkeypatch.setattr("builtins.input", lambda _prompt="": next(inputs, ""))
 
     # Stub the actual query backend so the re-executed query call returns success
-    import maxc_cli.backend as backend_module
-    monkeypatch.setattr(backend_module, "OdpsBackend", lambda *a, **kw: _StubBackend())
     import maxc_cli.app as _app_for_backend
     monkeypatch.setattr(_app_for_backend, "OdpsBackend", lambda *a, **kw: _StubBackend())
 
@@ -2886,7 +2882,7 @@ def test_query_no_auth_tty_redirects_then_runs(tmp_path: 'Path', monkeypatch) ->
     stdout = StringIO()
     stderr = StringIO()
     code = run(
-        ["--config", str(config_path), "query", "SELECT 1", "--json"],
+        ["--config", str(config_path), "query", "run", "SELECT 1", "--json"],
         cwd=tmp_path, stdout=stdout, stderr=stderr,
     )
     # query runs after login
@@ -2895,7 +2891,7 @@ def test_query_no_auth_tty_redirects_then_runs(tmp_path: 'Path', monkeypatch) ->
     assert payload["status"] == "success", (
         f"code={code}\nstdout={stdout.getvalue()}\nstderr={stderr.getvalue()}\npayload={payload}"
     )
-    assert payload["command"] == "query"
+    assert payload["command"] == "query run"
 
 
 class _StubBackend:
@@ -3000,7 +2996,7 @@ class _RecordingMcqaBackend:
 
 
 def test_parse_job_id_accepts_plain_instance_id():
-    from maxc_cli.job_ids import parse_job_id
+    from maxc_cli.contracts.job_ids import parse_job_id
 
     parsed = parse_job_id("20260625123051222giksgsz8mo1")
 
@@ -3010,7 +3006,7 @@ def test_parse_job_id_accepts_plain_instance_id():
 
 
 def test_parse_job_id_accepts_composite_mcqa_id_and_trims_outer_whitespace():
-    from maxc_cli.job_ids import parse_job_id
+    from maxc_cli.contracts.job_ids import parse_job_id
 
     parsed = parse_job_id("  20260626083225488ghuj8l7k6ym@7\t")
 
@@ -3020,8 +3016,8 @@ def test_parse_job_id_accepts_composite_mcqa_id_and_trims_outer_whitespace():
 
 
 def test_parse_job_id_rejects_invalid_composite_forms():
+    from maxc_cli.contracts.job_ids import parse_job_id
     from maxc_cli.exceptions import ValidationError
-    from maxc_cli.job_ids import parse_job_id
 
     for raw in ["abc @1", "abc@ 1", "@0", "abc@", "abc@x", "abc@1@2"]:
         with pytest.raises(ValidationError, match=r"<instance-id>@<subquery-id>"):
@@ -3030,7 +3026,7 @@ def test_parse_job_id_rejects_invalid_composite_forms():
 
 
 def test_format_job_id_preserves_plain_and_composite_forms():
-    from maxc_cli.job_ids import format_job_id
+    from maxc_cli.contracts.job_ids import format_job_id
 
     assert format_job_id("20260625123051222giksgsz8mo1", None) == "20260625123051222giksgsz8mo1"
     assert format_job_id("20260626083225488ghuj8l7k6ym", 7) == "20260626083225488ghuj8l7k6ym@7"
@@ -3043,7 +3039,7 @@ def test_query_parser_accepts_mcqa_v1_shorthand_flag():
     parser = build_parser()
     args = parser.parse_args([
         "query",
-        "--mcqa",
+        "run", "--mcqa",
         "--no-mcqa-fallback",
         "SELECT 1",
     ])
@@ -3063,7 +3059,7 @@ def test_query_parser_accepts_maxqa_v2_shorthand_flag():
     parser = build_parser()
     args = parser.parse_args([
         "query",
-        "--maxqa",
+        "run", "--maxqa",
         "--quota", "fast_quota",
         "SELECT 1",
     ])
@@ -3081,12 +3077,12 @@ def test_job_submit_parser_accepts_mcqa_and_maxqa_flags():
 
     parser = build_parser()
     mcqa_args = parser.parse_args([
-        "job", "submit",
+        "query","submit",
         "--mcqa",
         "SELECT 1",
     ])
     maxqa_args = parser.parse_args([
-        "job", "submit",
+        "query","submit",
         "--maxqa",
         "--quota", "fast_quota",
         "SELECT 1",
@@ -3114,7 +3110,7 @@ def test_job_submit_parser_retains_hidden_fallback_compatibility(flag, expected)
     from maxc_cli.cli import build_parser
 
     parser = build_parser()
-    args = parser.parse_args(["job", "submit", "--mcqa", flag, "SELECT 1"])
+    args = parser.parse_args(["query","submit", "--mcqa", flag, "SELECT 1"])
 
     assert args.mcqa_fallback is expected
 
@@ -3346,7 +3342,7 @@ def test_submit_job_rejects_mcqa_fallback(tmp_path: 'Path', monkeypatch):
     monkeypatch.setattr("maxc_cli.app.OdpsBackend", lambda *a, **kw: _RecordingMcqaBackend())
 
     app = MaxCApp(cwd=tmp_path, config_path=config_path)
-    with pytest.raises(ValidationError, match="job submit"):
+    with pytest.raises(ValidationError, match="query submit"):
         app.submit_job(
             sql="SELECT 1",
             mcqa=True,
@@ -3396,7 +3392,7 @@ class _RecordingInteractiveClient:
 
 
 class _QueryHarness:
-    from maxc_cli.backend.query import QueryMixin as _QueryMixinBase
+    from maxc_cli.backends.fe.query import QueryMixin as _QueryMixinBase
 
     class Backend(_QueryMixinBase):
         def __init__(self, client):
@@ -3405,7 +3401,9 @@ class _QueryHarness:
         def _safe_logview(self, instance):
             return None
 
-        def _instance_to_query_result(self, instance, *, project, max_rows, sql, elapsed_ms, offset=0):
+        def _instance_to_query_result(
+            self, instance, *, project, max_rows, sql, elapsed_ms, offset=0, result_timezone=None,
+        ):
             from maxc_cli.models import QueryResult
             return QueryResult(
                 rows=[{"_c0": 1}],
@@ -3575,7 +3573,7 @@ class _RecordingJobClient:
 
 
 class _JobHarness:
-    from maxc_cli.backend.job import JobMixin as _JobMixinBase
+    from maxc_cli.backends.fe.job import JobMixin as _JobMixinBase
 
     class Backend(_JobMixinBase):
         def __init__(self, client):
@@ -3583,7 +3581,9 @@ class _JobHarness:
             self.project = "proj"
             self.result_reader_instances: list[object] = []
 
-        def _instance_to_query_result(self, instance, *, project, max_rows, sql, elapsed_ms, offset=0):
+        def _instance_to_query_result(
+            self, instance, *, project, max_rows, sql, elapsed_ms, offset=0, result_timezone=None,
+        ):
             from maxc_cli.models import QueryResult
 
             self.result_reader_instances.append(instance)
@@ -3605,7 +3605,7 @@ class _JobHarness:
 
 
 def test_extract_sqlrt_subquery_id_from_nested_task_detail():
-    from maxc_cli.backend.job import _extract_sqlrt_subquery_id
+    from maxc_cli.backends.fe.job import _extract_sqlrt_subquery_id
 
     detail = {
         "summary": {
@@ -3624,7 +3624,7 @@ def test_extract_sqlrt_subquery_id_from_nested_task_detail():
 
 
 def test_extract_sqlrt_subquery_id_prefers_explicit_field_and_last_fallback_match():
-    from maxc_cli.backend.job import _extract_sqlrt_subquery_id
+    from maxc_cli.backends.fe.job import _extract_sqlrt_subquery_id
 
     assert _extract_sqlrt_subquery_id(
         {
@@ -3784,8 +3784,8 @@ def test_backend_diagnose_job_accepts_session_context_for_sqlrt_inference(monkey
 
 
 def test_backend_get_instance_translates_missing_outer_instance_to_not_found():
+    from maxc_cli.backends.fe.errors import OdpsNoSuchObject
     from maxc_cli.exceptions import NotFoundError
-    from maxc_cli.helpers import OdpsNoSuchObject
 
     class _MissingInstanceClient:
         def get_instance(self, job_id, *, project=None):
@@ -5573,8 +5573,8 @@ def test_remote_mcqa_same_outer_instance_keeps_distinct_composite_keys(tmp_path:
 
 def test_remote_query_cursor_uses_persisted_session_context(tmp_path: 'Path', monkeypatch):
     from maxc_cli.app import MaxCApp
+    from maxc_cli.contracts.pagination import encode_cursor
     from maxc_cli.exceptions import ValidationError
-    from maxc_cli.utils import encode_cursor
 
     isolate_home(monkeypatch, tmp_path)
     clear_odps_env(monkeypatch)
@@ -5646,8 +5646,8 @@ def test_remote_query_cursor_without_live_context_never_resubmits(
     tmp_path: 'Path', monkeypatch, include_session: bool
 ):
     from maxc_cli.app import MaxCApp
+    from maxc_cli.contracts.pagination import encode_cursor
     from maxc_cli.exceptions import ValidationError
-    from maxc_cli.utils import encode_cursor
 
     isolate_home(monkeypatch, tmp_path)
     clear_odps_env(monkeypatch)
@@ -5700,8 +5700,8 @@ def test_remote_query_cursor_rejects_cross_scope_reuse_before_fetch(
     message,
 ):
     from maxc_cli.app import MaxCApp
+    from maxc_cli.contracts.pagination import encode_cursor
     from maxc_cli.exceptions import ValidationError
-    from maxc_cli.utils import encode_cursor
 
     isolate_home(monkeypatch, tmp_path)
     clear_odps_env(monkeypatch)

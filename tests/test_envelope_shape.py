@@ -120,7 +120,7 @@ def test_envelope_top_level_keys_are_stable() -> None:
             SuggestedAction(
                 id="meta.describe",
                 title="Describe table",
-                command="maxc meta describe <table_name> --json",
+                command="maxc catalog table describe <table_name> --json",
                 executable=False,
                 placeholders={"table_name": "<table_name>"},
             ),

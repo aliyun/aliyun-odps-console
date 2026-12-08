@@ -11,7 +11,7 @@ from urllib.error import HTTPError
 import pytest
 
 from maxc_cli.app import MaxCApp
-from maxc_cli.backend import mcp
+from maxc_cli.backends import maxagent_mcp as mcp
 from maxc_cli.cli import _command_manifest, build_parser, run
 from tests.test_cli_mock import clear_odps_env, run_json_command
 
@@ -85,13 +85,15 @@ def diagnosis_cli(tmp_path, monkeypatch):
     )
     monkeypatch.setattr("maxc_cli.app.OdpsBackend", lambda *_args, **_kwargs: backend)
 
-    def call(respond, *argv, explicit_config=True):
+    def call(respond, *argv, explicit_config=True, allow_write=True):
         def open_request(request, **_kwargs):
             requests.append(request)
             return respond(json.loads(request.data))
 
-        monkeypatch.setattr(mcp.urllib.request, "build_opener", lambda: SimpleNamespace(open=open_request))
+        monkeypatch.setattr(mcp.urllib.request, "build_opener", lambda *_handlers: SimpleNamespace(open=open_request))
         flags = ["--config", str(config)] if explicit_config else []
+        if allow_write:
+            flags.append("--allow-write")
         return run([*flags, "job", "diagnose", *argv], cwd=tmp_path, stdout=stdout, stderr=stderr)
 
     return SimpleNamespace(
@@ -112,6 +114,33 @@ def _json_response(payload):
     response = BytesIO(json.dumps(payload).encode("utf-8"))
     response.headers = {"Content-Type": "application/json"}
     return response
+
+
+def test_structured_diagnosis_returns_a_single_envelope_and_preserves_scope(diagnosis_cli, monkeypatch):
+    cli = diagnosis_cli
+    request_body = {
+        "instance_id": "job-01",
+        "project": "owning_project",
+        "schema": "default",
+        "question": "为什么这个实例变慢？",
+        "constraints": ["只看排队耗时"],
+        "focus": {"category": "queue"},
+        "history_window_days": 3,
+        "reference_job": {"project": "owning_project", "instance_id": "job-00"},
+    }
+    monkeypatch.setattr("sys.stdin", StringIO(json.dumps(request_body)))
+
+    def respond(request):
+        assert request["params"]["arguments"] == {**request_body, "region": "cn-shanghai"}
+        return _json_response(_result(request, ok=True, request_id="gateway-request",
+                                     data={"answer": {"status": "unanswered"}}))
+
+    assert cli.call(respond, "--stdin", "--json") == 0
+    terminal = json.loads(cli.stdout.getvalue())
+    assert terminal["status"] == "success"
+    assert terminal["metadata"]["request_id"] == "gateway-request"
+    assert terminal["data"]["diagnosis"]["answer"]["status"] == "unanswered"
+    assert not cli.snapshot_requests
 
 
 def _sse_frame(message):
@@ -295,12 +324,26 @@ def test_diagnose_without_stream_uses_original_snapshot(diagnosis_cli, tmp_path)
     assert stderr == ""
 
 
+def test_live_diagnosis_without_write_opt_in_preserves_terminal_shape(diagnosis_cli):
+    cli = diagnosis_cli
+    assert cli.call(lambda _: pytest.fail("unexpected request"), "instance-1", "--stream", allow_write=False) == 2
+    event = json.loads(cli.stdout.getvalue())
+    assert event["type"] == "error"
+    assert event["error"]["code"] == "WRITE_OPT_IN_REQUIRED"
+    assert cli.mints == cli.requests == []
+
+
 def test_manifest_describes_stream_shape_and_possible_credits():
     manifest = _command_manifest(build_parser())
     entry = next(item for item in manifest["commands"] if item["command"] == "job.diagnose")
     stream = {"arg": "stream", "equals": True}
     assert entry["output"]["rules"][0]["when"] == stream
     assert entry["output"]["rules"][0]["formats"] == ["ndjson"]
-    assert any(effect["kind"] == "consume_credits" and effect["when"] == stream for effect in entry["effects"])
+    assert any(effect["kind"] == "consume_credits" and effect["when"] == {"runtime": "gateway_diagnosis"}
+               for effect in entry["effects"])
+    assert {effect["target"] for effect in entry["effects"]
+            if effect["kind"] == "create" and effect["required_flag"] == "--allow-write"} == {
+        "topconsole_sql_diagnosis_task", "gateway_job_diagnosis_run",
+    }
     shape = manifest["output_shape_contracts"][entry["output"]["shape_contract"]]
     assert shape["shape_rules"][0]["event_types"] == ["progress", "result", "error"]

@@ -7,9 +7,9 @@ import json
 import pytest
 
 from maxc_cli.app import MaxCApp
-from maxc_cli.backend.query import QueryMixin
+from maxc_cli.backends.fe.query import QueryMixin
 from maxc_cli.models import QueryResult
-from maxc_cli.utils import effective_sql_hints_for_output
+from maxc_cli.sql.hints import effective_sql_hints_for_output
 
 pytestmark = pytest.mark.unit
 
@@ -64,6 +64,7 @@ class _Backend(QueryMixin):
         sql,
         elapsed_ms,
         offset=0,
+        result_timezone=None,
     ):
         return QueryResult(
             rows=[{"value": 1}],

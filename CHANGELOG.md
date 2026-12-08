@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.10.0]
+
+### Fixed
+- Require PyODPS 0.13.2 or newer for Catalog connections and native project writes with per-client retry control.
+- Load configured TLS trust anchors explicitly for OAuth and remote MCP on Python runtimes that do not pick them up automatically.
+- Return an empty recommendation utility with its source receipt when MaxCompute has no estimate for the requested project.
+- Recover settlement records omitted by BSS's exact lookup by checking pages for the same account, product, and billing cycle.
+- Validate the recommendation date before fetching materialized view recommendation details and accept both compact and ISO calendar dates.
+- Preserve the Envelope command names and support existing scripts using `query <SQL>` (including `--mode cost` and `--mode explain`) and `meta describe`, `meta latest-partition`, `meta partitions`, `meta freshness`, `meta search`, and `meta list-tables`.
+- Keep the `query cost` and `query explain` Envelope command names when legacy scripts put `--project` before the analysis subcommand.
+- Use `aliyun maxc query cost` and `aliyun maxc query explain` for SQL analysis through the Alibaba Cloud CLI. The standalone `maxc` entry point also accepts the legacy `query --mode` syntax.
+- Preserve `job submit`, `job task-detail`, `job task-summary`, `auth can-i`, `meta list-schemas`, and `meta search-columns`, including their Envelope command names. Mutating SQL submitted through `job submit` requires `--force --allow-write`.
+- Honor the explicit installation directory passed to `agent skill path --dir`.
+- Return a successful `no_data` result when the Quota demand service returns an empty analysis ID. Explain which CU history is needed and retain the source request ID.
+- Use the same MaxC connection region for identity, data-plane calls, and signed OpenAPI operations. The Alibaba Cloud CLI profile supplies a region only when MaxC has none.
+- Include the runtime dependencies for signed OpenAPI and structured writes in the release bundles.
+- Report remote mutations as `remote_write` in the manifest summary, including writes that require confirmation.
+
+### Added
+- Analyze Quota demand, assess current capacity, and recommend CU allocations with `quota analysis`. Use `--projects` to size a new Quota or assess moving projects to an existing one. Continue a pending analysis with `quota analysis resume`.
+- Resume a native job diagnosis with the original project, job ID, and `--diagnosis-id`. Pending receipts include a read-only continuation action with the original scope.
+
+### Changed
+- Use `MAXCOMPUTE_OPENAPI_ENDPOINT` to override the regional MaxCompute OpenAPI hostname. `MAXC_OPS_MAXCOMPUTE_ENDPOINT` remains a fallback during migration.
+- Set `TIMEZONE` to the billing source's IANA zone for `billing estimate` and `billing daily-summary`. `MAXC_BILLING_SOURCE_TIMEZONE` is no longer read.
+- Explicit writes require `--allow-write` in addition to operation-specific confirmation. This includes forced SQL, uploads, cancellation, and confirmed semantic package writes.
+- Use `data tunnel metrics --summary` for Slot utilization, throughput, and request success ratios from the direct OpenAPI.
+- Require `--allow-write` for live job diagnosis and `--force` plus an installation marker to remove a MaxC Skill.
+- Use `job metrics`, `quota metrics`, `data tunnel metrics`, and `data tunnel detail` for operational metrics and details.
+- Use `catalog cache build`, `catalog cache status`, and `catalog cache clear` for metadata cache maintenance. Pass `--build-id` to `catalog cache status` to inspect the latest build, or provide an ID to inspect a specific build.
+- Manage MaxAgent schedules under `schedule` and create roles, schemas, and packages under their resource groups.
+- Use `project description update`, `project properties get`, `project properties update`, and `project enable-schema` for project administration. Quota reads are available under the plan, schedule, and routing-rule groups. Use `permission table grants` to read table grants and `permission can-i` to check effective permissions.
+
+### Removed
+- Remove the `MAXC_OPS_PRIVATE_READS` client gate for registered MaxCompute OpenAPI actions. Service authorization and explicit write approval remain unchanged.
+- Remove offline documentation search, `knowledge read`, and `MAXC_KNOWLEDGE_CORPUS_DIR`. Use hosted `knowledge search` and `knowledge ask`.
+- Replace `quota history-demand`, `quota schedule effect`, and `quota schedule suggestion` with the complete `quota analysis` workflow.
+- Replace the top-level `cache` group with `catalog cache`. Use `catalog cache status --build-id` for the former `cache build-status`.
+- Remove the CLI `ops evidence` entry. Managed evidence is a Pi Skill script.
+
 ## [0.9.11] — 2026-11-26
 
 ### Added

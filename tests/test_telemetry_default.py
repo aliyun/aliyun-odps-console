@@ -11,8 +11,8 @@ from time import time
 
 import pytest
 
-from maxc_cli import telemetry_runtime
-from maxc_cli.telemetry import HOST_DISABLE_ENV, RETENTION_DAYS, decode_batch, report_day
+from maxc_cli.runtime import telemetry_dispatch as telemetry_runtime
+from maxc_cli.runtime.telemetry import HOST_DISABLE_ENV, RETENTION_DAYS, decode_batch, report_day
 
 
 @pytest.fixture

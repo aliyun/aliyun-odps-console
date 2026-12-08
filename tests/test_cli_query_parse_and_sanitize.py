@@ -20,9 +20,9 @@ import pytest
 
 pytestmark = pytest.mark.unit
 
+from maxc_cli.backends.fe.errors import translate_odps_error
 from maxc_cli.cli import _resolve_query_mode
 from maxc_cli.exceptions import ValidationError
-from maxc_cli.helpers import translate_odps_error
 
 
 def _make_query_args(sql_parts, *, file=None, stdin=False, mode="run") -> argparse.Namespace:

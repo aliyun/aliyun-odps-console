@@ -44,7 +44,7 @@ def test_help_works():
 
 
 def test_skill_resource_bundled():
-    r = _run("--format", "json", "agent", "skill")
+    r = _run("--format", "json", "agent", "skill", "info")
     assert r.returncode == 0, r.stderr
     payload = json.loads(r.stdout)
     assert payload["data"]["skill_exists"] is True
@@ -66,7 +66,6 @@ def test_optional_build_and_analytics_stacks_are_not_bundled():
     internal = BUNDLE / "_internal"
     forbidden = {
         "_pytest",
-        "aiohttp",
         "numpy",
         "pandas",
         "pytest",

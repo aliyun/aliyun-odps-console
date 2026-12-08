@@ -80,12 +80,12 @@ class TestRealMaxComputeBackend:
     def test_meta_list_tables(self, real_config: 'Path') -> 'None':
         """Test listing tables in real project."""
         stdout = StringIO()
-        code = run(["--config", str(real_config), "meta", "list-tables", "--json"], stdout=stdout, stderr=StringIO())
+        code = run(["--config", str(real_config), "catalog", "table", "list", "--json"], stdout=stdout, stderr=StringIO())
         
         assert code == 0
         import json
         result = json.loads(stdout.getvalue())
-        assert result["command"] == "meta list-tables"
+        assert result["command"] == "catalog table list"
         assert result["status"] == "success"
         assert "tables" in result["data"]
         print(f"✓ Found {len(result['data']['tables'])} tables")

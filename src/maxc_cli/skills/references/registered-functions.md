@@ -7,14 +7,14 @@ or later. Reuse the session User-Agent from SKILL.md.
 ## Resolve the function and its contract
 
 1. Establish the SQL execution project separately from the function's project.
-   Use verified project/schema values. `meta list-schemas` can establish the
+   Use verified project/schema values. `catalog schema list` can establish the
    namespace model; a denied schema lookup is not evidence of a two-tier project.
 2. If the registered alias is known, describe it directly. Otherwise, list a
    bounded page in the relevant scope with an optional alias prefix:
 
    ```bash
-   {{cli}} meta list-functions --project <function-project> --prefix <prefix> --limit 20 --user-agent "$UA" --json
-   {{cli}} meta describe-function <function-alias> --project <function-project> --user-agent "$UA" --json
+   {{cli}} catalog function list --project <function-project> --prefix <prefix> --limit 20 --user-agent "$UA" --json
+   {{cli}} catalog function describe <function-alias> --project <function-project> --user-agent "$UA" --json
    ```
 
    Add `--schema <verified-schema>` for a schema-scoped function. Describe takes
@@ -63,7 +63,7 @@ does not bound scan work or UDF invocations.
 
 ```bash
 {{cli}} query cost --file <verified-query.sql> --project <execution-project> --user-agent "$UA" --json
-{{cli}} query --file <verified-query.sql> --project <execution-project> --wait 0 --user-agent "$UA" --json
+{{cli}} query run --file <verified-query.sql> --project <execution-project> --wait 0 --user-agent "$UA" --json
 {{cli}} job wait <job-id> --project <execution-project> --user-agent "$UA" --json
 ```
 

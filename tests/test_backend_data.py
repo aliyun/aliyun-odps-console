@@ -1,15 +1,15 @@
-"""Tests for src/maxc_cli/backend/data.py private helpers."""
+"""Tests for src/maxc_cli/backends/tunnel/data.py private helpers."""
 
 
 
 def test_try_abort_upload_session_reports_unsupported_session():
-    from maxc_cli.backend.data import _try_abort_upload_session
+    from maxc_cli.backends.tunnel.data import _try_abort_upload_session
 
     assert _try_abort_upload_session(object()) is False
 
 
 def test_try_abort_upload_session_swallows_optional_abort_exception():
-    from maxc_cli.backend.data import _try_abort_upload_session
+    from maxc_cli.backends.tunnel.data import _try_abort_upload_session
 
     class _FlakySession:
         def abort(self):
@@ -19,7 +19,7 @@ def test_try_abort_upload_session_swallows_optional_abort_exception():
 
 
 def test_try_abort_upload_session_calls_optional_abort_when_supported():
-    from maxc_cli.backend.data import _try_abort_upload_session
+    from maxc_cli.backends.tunnel.data import _try_abort_upload_session
 
     calls = []
 
@@ -38,7 +38,7 @@ def test_installed_pyodps_upload_session_has_no_abort_contract():
 
 
 def test_failed_realistic_session_reports_server_expiry_instead_of_abort():
-    from maxc_cli.backend.data import _annotate_failed_upload
+    from maxc_cli.backends.tunnel.data import _annotate_failed_upload
     from maxc_cli.exceptions import ValidationError
 
     error = ValidationError("row rejected")

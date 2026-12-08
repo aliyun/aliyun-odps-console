@@ -2,8 +2,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from maxc_cli.backend.auth import semantic_account_identity
-from maxc_cli.backend.semantic import SemanticMixin
+from maxc_cli.backends.catalog.semantic import SemanticMixin
+from maxc_cli.backends.fe.auth import semantic_account_identity
 from maxc_cli.exceptions import ValidationError
 
 pytestmark = pytest.mark.unit

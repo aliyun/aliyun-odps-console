@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from maxc_cli.helpers import _dt_to_iso
+from maxc_cli.contracts.values import _dt_to_iso
 
 
 def test_dt_to_iso_preserves_naive_as_local_wallclock():
@@ -26,7 +26,7 @@ def test_dt_to_iso_none():
 
 
 def test_json_safe_preserves_naive_datetime_as_local_wallclock():
-    from maxc_cli.helpers import json_safe
+    from maxc_cli.contracts.values import json_safe
     naive = datetime(2026, 5, 21, 14, 30, 0)
     expected = naive.astimezone().isoformat()
     assert json_safe(naive) == expected
@@ -37,7 +37,7 @@ def test_json_safe_handles_pandas_timestamp_without_crash():
     arg. ``json_safe`` must serialize naive pandas Timestamps as plain ISO
     strings rather than crashing on the missing tz argument."""
     pd = pytest.importorskip("pandas")
-    from maxc_cli.helpers import json_safe
+    from maxc_cli.contracts.values import json_safe
 
     naive_ts = pd.Timestamp("2026-05-22 11:49:19.328")
     assert naive_ts.tzinfo is None

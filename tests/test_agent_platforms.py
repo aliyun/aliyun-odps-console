@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from maxc_cli import agent_platforms as ap
+from maxc_cli.workflows import skill_platforms as ap
 
 
 def test_registry_has_canonical_platforms():
@@ -71,13 +71,13 @@ def test_codex_install_root_respects_CODEX_HOME(monkeypatch, tmp_path):
 
 def test_render_claude_plugin_writes_declared_path(tmp_path):
     # The render_fn must write to install_dir / extra_file.relative_path.
-    # If it writes elsewhere, agent skill diff/uninstall can't find the file.
+    # If it writes elsewhere, agent skill info diff/uninstall can't find the file.
     ap.render_claude_plugin(tmp_path, cli="maxc", cli_module="python3 -m maxc_cli")
     assert (tmp_path / ".claude-plugin" / "plugin.json").is_file()
 
 
 def test_render_claude_plugin_byte_equivalent_to_legacy():
-    # Locked-in byte output prevents `agent skill diff` from reporting a phantom
+    # Locked-in byte output prevents `agent skill info diff` from reporting a phantom
     # delta on day-1 for users who already have plugin.json installed via the
     # legacy code path (app.py:3493-3499).
     expected = (

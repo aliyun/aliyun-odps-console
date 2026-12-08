@@ -10,7 +10,8 @@ from uuid import uuid4
 import yaml
 
 from .exceptions import ValidationError
-from .state_permissions import (
+from .state.files import resolve_path
+from .state.permissions import (
     close_private_directory,
     fsync_private_directory,
     lock_file_descriptor,
@@ -20,7 +21,6 @@ from .state_permissions import (
     replace_private_file_at,
     unlink_private_file_at,
 )
-from .utils import deep_merge, resolve_path
 
 
 @dataclass
@@ -54,6 +54,7 @@ class TableDefinition:
     table_type: 'str | None' = None
     size_bytes: 'int | None' = None
     extra_metadata: 'dict[str, Any]' = field(default_factory=dict)
+    last_metadata_modified_at: 'str | None' = None
 
     @classmethod
     def from_mapping(cls, payload: 'dict[str, Any]') -> "TableDefinition":
@@ -83,6 +84,9 @@ class TableDefinition:
                 int(payload["size_bytes"]) if payload.get("size_bytes") is not None else None
             ),
             extra_metadata=dict(payload.get("extra_metadata", {})),
+            last_metadata_modified_at=(
+                str(payload["last_metadata_modified_at"]) if payload.get("last_metadata_modified_at") is not None else None
+            ),
         )
 
 
@@ -747,12 +751,6 @@ def load_config(
         or os.environ.get("ODPS_PROJECT")
         or None
     )
-    env_region = (
-        os.environ.get("MAXCOMPUTE_REGION")
-        or os.environ.get("ALIBABA_CLOUD_REGION")
-        or None
-    )
-
     auth_payload = merged.get("auth", {}) or {}
     if not isinstance(auth_payload, dict):
         raise ValidationError("The `auth` configuration must be a mapping.")
@@ -793,15 +791,15 @@ def load_config(
     default_schema = _optional_string(merged.get("default_schema"))
 
     default_format = str(merged.get("default_format", "json"))
-    default_region_value = merged.get("default_region")
-    if env_region:
-        default_region = str(env_region)
-    elif auth.region_name:
-        default_region = auth.region_name
-    elif default_region_value is not None:
-        default_region = str(default_region_value)
+    configured_region = _optional_string(merged.get("default_region"))
+    env_region = os.environ.get("MAXCOMPUTE_REGION")
+    # The Alibaba Cloud CLI also exports its profile region as MAXCOMPUTE_REGION.
+    # In that entry point it must not override a region from a MaxC config file.
+    if os.environ.get("MAXC_CLI_NAME") == "aliyun maxc":
+        maxc_region = configured_region or env_region
     else:
-        default_region = ""
+        maxc_region = env_region or configured_region
+    default_region = auth.region_name or maxc_region or os.environ.get("ALIBABA_CLOUD_REGION") or ""
     result_read_timeout = merged.get("result_read_timeout", 300)
     if isinstance(result_read_timeout, bool) or not isinstance(result_read_timeout, int) or result_read_timeout <= 0:
         raise ValidationError("The `result_read_timeout` configuration must be a positive integer in seconds.")
@@ -864,3 +862,13 @@ def load_config(
         catalog=tables,
         sources=sources,
     )
+
+
+def deep_merge(base: 'dict[str, Any]', override: 'dict[str, Any]') -> 'dict[str, Any]':
+    merged = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged

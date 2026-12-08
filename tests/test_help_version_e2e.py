@@ -5,12 +5,13 @@ also catch regressions that in-process tests miss: broken console_scripts
 entry, import errors at startup, module-level side effects.
 
 The motivating regression: a `_hoist_global_flags` change pushed `-h` to the
-front of argv, which made `maxc query -h` print the TOP-LEVEL help instead
+front of argv, which made `maxc query run -h` print the TOP-LEVEL help instead
 of the `query` subparser's help. The bug shipped because the only test was
 a unit test that asserted the wrong post-hoist argv shape.
 """
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 
@@ -42,7 +43,7 @@ def _run(argv: list[str], timeout: float = 15.0) -> subprocess.CompletedProcess:
 # Each row: (argv, must_appear_in_stdout, must_NOT_appear_in_stdout).
 # `must_not` is the critical half — it catches the case where every help
 # request silently degrades to top-level help.
-_TOPLEVEL_COMMAND_MARKER = "  cache                 Manage the local metadata cache"
+_TOPLEVEL_COMMAND_MARKER = "  storage               Inspect and manage storage"
 
 
 @pytest.mark.parametrize(
@@ -53,13 +54,13 @@ _TOPLEVEL_COMMAND_MARKER = "  cache                 Manage the local metadata ca
         (["--help"], ["Commands:", _TOPLEVEL_COMMAND_MARKER, "--config", "MAXC_CONFIG"], []),
         # 1-deep subparser help: must show the subcommand's own usage line,
         # must NOT degrade to the top-level command list.
-        (["query", "-h"],     ["maxc query"], [_TOPLEVEL_COMMAND_MARKER]),
-        (["query", "--help"], ["maxc query"], [_TOPLEVEL_COMMAND_MARKER]),
+        (["query", "run", "-h"],     ["maxc query run"], [_TOPLEVEL_COMMAND_MARKER]),
+        (["query", "run", "--help"], ["maxc query run"], [_TOPLEVEL_COMMAND_MARKER]),
         # 2-deep nested (agent subcommands).
         (["agent", "skill", "-h"],
-         ["maxc agent skill", "  install               Install SKILL", "  diff                  Compare"],
+         ["maxc agent skill", "Install SKILL", "Compare an installed SKILL"],
          [_TOPLEVEL_COMMAND_MARKER]),
-        # 3-deep nested (agent skill install — the worst-case hoist regression).
+        # Three-level command with its own flags and help.
         (["agent", "skill", "install", "-h"],
          ["maxc agent skill install", "Target platform"],
          [_TOPLEVEL_COMMAND_MARKER]),
@@ -67,14 +68,17 @@ _TOPLEVEL_COMMAND_MARKER = "  cache                 Manage the local metadata ca
         (["auth", "login", "--help"],
          ["maxc auth login", "--access-id"],
          [_TOPLEVEL_COMMAND_MARKER]),
-        (["meta", "describe", "-h"],
-         ["maxc meta describe", "--schema"],
+        (["catalog", "table", "describe", "-h"],
+         ["maxc catalog table describe", "--schema"],
          [_TOPLEVEL_COMMAND_MARKER]),
-        (["meta", "list-functions", "--help"],
-         ["maxc meta list-functions", "--prefix", "--cursor"],
+        (["catalog", "function", "list", "--help"],
+         ["maxc catalog function list", "--prefix", "--cursor"],
          [_TOPLEVEL_COMMAND_MARKER]),
-        (["meta", "describe-function", "--help"],
-         ["maxc meta describe-function", "function_name", "--schema"],
+        (["catalog", "function", "describe", "--help"],
+         ["maxc catalog function describe", "function_name", "--schema"],
+         [_TOPLEVEL_COMMAND_MARKER]),
+        (["catalog", "cache", "status", "--help"],
+         ["maxc catalog cache status", "--build-id", "--schema"],
          [_TOPLEVEL_COMMAND_MARKER]),
         (["job", "diagnose", "--help"],
          ["maxc job diagnose", "--stream", "MCP Gateway", "MaxAgent Credits"],
@@ -86,7 +90,7 @@ _TOPLEVEL_COMMAND_MARKER = "  cache                 Manage the local metadata ca
         # --help after a positional value (post-SQL) must still reach the
         # subparser — regression check for any future "hoist --help after
         # positional" attempt.
-        (["query", "SELECT 1", "-h"],
+        (["query","run", "SELECT 1", "-h"],
          ["maxc query"],
          [_TOPLEVEL_COMMAND_MARKER]),
     ],
@@ -95,12 +99,13 @@ _TOPLEVEL_COMMAND_MARKER = "  cache                 Manage the local metadata ca
         "top --help",
         "query -h",
         "query --help",
-        "agent skill -h (nested)",
-        "agent skill install -h (deep nested)",
+        "agent skill info -h (nested)",
+        "agent skill info install -h (deep nested)",
         "auth login --help (leaf with --access-id)",
-        "meta describe -h (leaf with --schema)",
-        "meta list-functions --help (bounded discovery)",
-        "meta describe-function --help (explicit scope)",
+        "catalog table describe -h (leaf with --schema)",
+        "catalog function list --help (bounded discovery)",
+        "catalog function describe --help (explicit scope)",
+        "catalog cache status --help (nested build lookup)",
         "job diagnose --help (live JSONL)",
         "--format json query --help (hoist coexists)",
         "query SQL -h (help after positional)",
@@ -134,6 +139,15 @@ def test_managed_telemetry_worker_is_removed() -> None:
     assert "managed_command_usage" not in {flow["id"] for flow in manifest["implicit_flows"]}
 
 
+def test_replaced_cache_and_metrics_paths_are_removed() -> None:
+    for argv in (["cache", "status"], ["meta", "cache", "build-status"], ["metrics", "query"]):
+        assert _run([*argv, "--help"]).returncode == 2
+    manifest = _command_manifest(build_parser())
+    commands = {item["command"] for item in manifest["commands"]}
+    assert not any(command.startswith(("cache.", "metrics.")) for command in commands)
+    assert "meta.cache.build-status" not in commands
+
+
 @pytest.mark.parametrize(
     "argv",
     [
@@ -142,9 +156,9 @@ def test_managed_telemetry_worker_is_removed() -> None:
         # --version is hoisted on purpose (only the top parser defines it).
         # These prove the hoist for version still works after the -h/--help
         # hoist was removed.
-        ["query", "-v"],
-        ["query", "--version"],
-        ["agent", "skill", "install", "--version"],
+        ["query","run", "-v"],
+        ["query","run", "--version"],
+        ["agent", "skill", "info", "install", "--version"],
     ],
     ids=["top -v", "top --version", "query -v (hoisted)",
          "query --version (hoisted)", "deep --version (hoisted)"],
@@ -189,9 +203,65 @@ def test_every_live_command_has_reachable_leaf_help(command_path: list[str]) -> 
 
 
 def test_query_help_does_not_advertise_rejected_automatic_retry_flags() -> None:
-    result = _run(["query", "--help"])
+    result = _run(["query","run", "--help"])
 
     assert result.returncode == 0
     assert "--retry-on" not in result.stdout
     assert "--max-retries" not in result.stdout
     assert "--retry-backoff" not in result.stdout
+
+
+def test_public_help_does_not_advertise_retired_command_paths() -> None:
+    permission = _run(["permission", "can-i", "--help"])
+    clear = _run(["semantic", "annotation", "clear", "--help"])
+
+    assert permission.returncode == 0
+    assert "maxc permission can-i" in permission.stdout
+    assert "maxc auth can-i" not in permission.stdout
+    assert clear.returncode == 0
+    assert "meta semantic clear" not in clear.stdout
+
+
+@pytest.mark.parametrize(
+    "legacy, current",
+    [
+        (["query", "SELECT", "1"], "query run"),
+        (["query", "--stdin"], "query run"),
+        (["query", "--file=fixture.sql"], "query run"),
+        (["auth", "can-i"], "permission can-i"),
+        (["job", "submit"], "query submit"),
+        (["job", "task-detail"], "job task detail"),
+        (["job", "task-summary"], "job task summary"),
+        (["meta", "describe"], "catalog table describe"),
+        (["meta", "freshness"], "catalog table freshness"),
+        (["meta", "latest-partition"], "catalog partition latest"),
+        (["meta", "list-schemas"], "catalog schema list"),
+        (["meta", "list-tables"], "catalog table list"),
+        (["meta", "partitions"], "catalog partition list"),
+        (["meta", "search"], "catalog table search"),
+        (["meta", "search-columns"], "catalog column search"),
+    ],
+)
+def test_legacy_high_usage_entry_points_reach_current_leaf_help(legacy: list[str], current: str) -> None:
+    # Put a global value before the command and an output flag after it.
+    # The value must never be interpreted as the command to rewrite.
+    result = _run(["--config", "query", *legacy, "--help", "--json"])
+    assert result.returncode == 0
+    assert f"maxc {current}" in result.stdout
+
+
+@pytest.mark.parametrize("mode", [[], ["--mode", "run"]])
+def test_legacy_query_requires_the_current_write_opt_in(mode: list[str]) -> None:
+    result = _run(["query", "DROP TABLE fixture", *mode, "--force", "--json"])
+    envelope = json.loads(result.stdout)
+    assert result.returncode == 2
+    assert envelope["command"] == "query"
+    assert envelope["error"]["code"] == "WRITE_OPT_IN_REQUIRED"
+
+
+def test_legacy_job_submit_requires_the_current_write_opt_in() -> None:
+    result = _run(["job", "submit", "DROP TABLE fixture", "--force", "--json"])
+    envelope = json.loads(result.stdout)
+    assert result.returncode == 2
+    assert envelope["command"] == "job submit"
+    assert envelope["error"]["code"] == "WRITE_OPT_IN_REQUIRED"

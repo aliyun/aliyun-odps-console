@@ -53,7 +53,8 @@ print(json.dumps({
                 "skills/SKILL.md",
                 "skills/references/*.md",
                 "skills/agents/*.yaml",
-            ]
+            ],
+            "maxc_cli.contracts": ["ops_write_schemas.json"],
         },
     }
     assert 'version="' not in (root / "setup.py").read_text(encoding="utf-8")
