@@ -248,6 +248,7 @@ def _handle_agent_skill_path(app: MaxCApp, args: argparse.Namespace, stdout: Tex
     envelope = app.skill_path(
         platform=args.platform,
         source=getattr(args, "source", False),
+        dir_override=_resolve_dir_override(args),
     )
     _emit_envelope(envelope, args=args, stdout=stdout, default_format="json")
 

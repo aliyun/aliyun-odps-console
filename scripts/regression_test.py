@@ -66,9 +66,11 @@ def local_commands(cli, endpoint):
     skill_info = cli.call("agent.skill.info", keys=("skill_path",))
     cli.expect("agent.skill.info", skill_info.get("skill_exists") is True, "The bundled skill is missing")
     skill = cli.home / "skill"
-    cli.call("agent.skill.install", "codex", "--dir", skill)
+    installed_skill = cli.call("agent.skill.install", "codex", "--dir", skill, keys=("install_path",))
     cli.expect("agent.skill.install", (skill / "SKILL.md").is_file(), "Skill install did not write SKILL.md")
-    cli.call("agent.skill.path", "codex", "--dir", skill)
+    skill_path = cli.call("agent.skill.path", "codex", "--dir", skill, keys=("path",))
+    cli.expect("agent.skill.path", skill_path.get("path") == installed_skill.get("install_path"),
+               "Skill path did not report the explicit installation directory")
     cli.call("agent.skill.list")
     cli.call("agent.skill.diff", "codex", "--dir", skill)
     cli.call("agent.skill.update", "codex", "--dir", skill)

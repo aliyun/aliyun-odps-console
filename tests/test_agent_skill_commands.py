@@ -407,6 +407,15 @@ def test_cli_agent_skill_path_default(app, tmp_path):
     assert payload["data"]["path"] == str(ap.resolve("cursor").install_root)
 
 
+@pytest.mark.parametrize("platform", ["cursor", "others"])
+def test_cli_agent_skill_path_uses_explicit_dir(app, tmp_path, platform):
+    cfg = _make_config(tmp_path)
+    target = tmp_path / "custom skills"
+    code, payload, _ = _cli(cfg, ["agent", "skill", "path", platform, "--dir", str(target), "--json"])
+    assert code == 0, payload
+    assert payload["data"]["path"] == str(target)
+
+
 def test_cli_agent_skill_path_source(app, tmp_path):
     cfg = _make_config(tmp_path)
     code, payload, _ = _cli(cfg, ["agent", "skill", "path", "--source", "--json"])
