@@ -659,7 +659,11 @@ class OperationWorkflows:
                         or not isinstance(timestamp, str) or len(timestamp) > 48):
                     continue
                 try:
-                    if datetime.fromisoformat(timestamp).utcoffset() is None:
+                    # LogView also emits offsets such as " +0800", which Python 3.9 rejects.
+                    normalized = re.sub(
+                        r" ?([+-][0-9]{2}):?([0-9]{2})$", r"\1:\2", timestamp.replace("Z", "+00:00"),
+                    )
+                    if datetime.fromisoformat(normalized).utcoffset() is None:
                         continue
                 except ValueError:
                     continue

@@ -939,9 +939,13 @@ def test_refresh_evidence_binds_original_statement_to_the_requested_view(sql, st
     assert sql not in json.dumps(result)
 
 
-def test_logview_timeline_retains_only_timestamped_stages_and_the_requested_limit():
+@pytest.mark.parametrize("timestamp", [
+    "2026-12-03 02:32:51.727066 +0800",
+    "2026-12-03T02:32:51.727066+08:00",
+    "2026-12-02T18:32:51.727066Z",
+])
+def test_logview_timeline_retains_only_timestamped_stages_and_the_requested_limit(timestamp):
     instance = "20261202183251616gwv2rlrne29"
-    timestamp = "2026-12-03 02:32:51.727066 +0800"
     payload = {"id": instance, "projectName": "fixture", "regionId": "cn-shanghai",
                "status": "Success", "startTime": 1796236371000, "endTime": 1796236382000,
                "subStatus": [{"description": "Incomplete stage", "startTime": "2026-12-03 02:32:51"},
