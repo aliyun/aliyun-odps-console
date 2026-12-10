@@ -1,0 +1,79 @@
+# Unit test classes that cannot run without a live MaxCompute project.
+#
+# build.yml runs `mvn -B test` with `-Dtest=!<name>,...` built from this file, so a
+# pull request gets a real test signal without publishing credentials. Most classes here
+# build a live Odps client in setUp()/@BeforeClass and die with "AccessId should not be
+# empty." (or assert on a message only a server returns); two classes assume the machine
+# runs in UTC+8 and are called out where they sit. Readings: JDK 8, no credentials,
+# 2026-12-11, odps-console 0.58.2-public @ release/0.56.x.
+#
+# Keep this list short: delete a line as soon as the class uses a fake endpoint.
+#
+# With this list applied, on JDK 8 and no credentials at 880b85b (0.58.2-public):
+#   TZ=UTC (what ubuntu-latest uses)  -> 52 classes / 171 tests, 0 failures, 0 errors, 1 skipped
+#   TZ=Asia/Shanghai                  -> same numbers
+# Without it, `mvn -B test` fails on 34 classes here for a missing access id, plus the two
+# timezone cases below. The one skip is a pre-existing @Ignore on ODPSConsoleUtilsTest.
+
+# odps-console-basic -- 70 of 80 tests run offline
+InstanceRunnerTest
+InstanceRunningTest
+SetCommandTest
+# Not a credentials case, and not a product bug: testHistory:230 and friends hardcode
+# "1970-01-01 08:08:20", while TuningHistory.java:108 formats with SimpleDateFormat and
+# the JVM default zone, so on a UTC runner the same epochs print as "1970-01-01 00:08:20".
+# Fails on GitHub-hosted ubuntu-latest, passes on a UTC+8 machine -- make the expectation
+# timezone-agnostic and delete this line.
+TuneCommandTest
+
+# odps-console-sql -- 5 of 10 tests run offline
+SQLCostCommandTest
+
+# odps-console-public -- 7 of 46 tests run offline
+DescribeInstanceCommandTest
+DescribeProjectCommandTest
+DescribeTableCommandTest
+ExportMetaCommandTest
+HttpSubmitCommandTest
+ShowInstancesCommandTest
+ShowTablesCommandTest
+ShowViewsCommandTest
+StopInstanceCommandTest
+TopInstanceCommandTest
+WaitCommandTest
+
+# odps-console-dship -- 38 of 80 tests run offline
+# Also a timezone assumption, not a credentials case: testParseDatetime asserts that parsing
+# 1900-01-01 differs between SimpleDateFormat and java.time. That gap is the pre-1900 local
+# mean time offset, which exists in zones like Asia/Shanghai (+08:05:43) but not in UTC, so
+# on a UTC runner the two agree and assertNotEquals fails (RecordConverterTest.java:321).
+RecordConverterTest
+DShipCommandTest
+OptionsBuilderTest
+PartitionHelperTest
+DownloadInstanceTest
+DownloadPartitionTest
+DownloadTableTest
+DownloadViewTest
+FileDownloaderTest
+SessionHistoryManagerTest
+SessionHistoryTest
+ParseDownloadCommandTest
+ParsePartitionSpecTest
+ParseUploadCommandTest
+BlockUploadTest
+BlockUpsertTest
+DshipUpdateResumeTest
+
+# odps-console-resource -- 16 of 21 tests run offline
+AddResourceCommandTest
+CreateFunctionCommandTest
+DescribeFunctionCommandTest
+
+# odps-console-xflow -- 20 of 51 tests run offline
+DescXFlowInstanceCommandTest
+DescribeOfflineModelCommandTest
+DropOfflineModelCommandTest
+ReadOfflineModelCommandTest
+ShowOfflineModelsCommandTest
+ShowXflowsCommandTest

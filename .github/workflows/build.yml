@@ -5,9 +5,9 @@ name: Java CI with Maven
 
 on:
   push:
-    branches: [ master ]
+    branches: [ master, 'release/**' ]
   pull_request:
-    branches: [ master ]
+    branches: [ master, 'release/**' ]
 
 jobs:
   build:
@@ -20,3 +20,26 @@ jobs:
         java-version: 1.8
     - name: Build with Maven
       run: mvn -B package -DskipTests
+
+  offline-tests:
+    # Second signal for a pull request: the unit tests that pass without an
+    # access id / a MaxCompute project. Classes that need one are listed in
+    # .github/scripts/offline-test-exclusions.txt instead of being run with
+    # credentials this job does not have.
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v2
+    - name: Set up JDK 1.8
+      uses: actions/setup-java@v1.4.3
+      with:
+        java-version: 1.8
+    - name: Test the release notes helper
+      run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+    - name: Run offline unit tests
+      run: |
+        exclusions=$(grep -v '^[[:space:]]*#' .github/scripts/offline-test-exclusions.txt \
+          | grep -v '^[[:space:]]*$' \
+          | sed 's/^/!/' \
+          | paste -sd, -)
+        echo "excluding ${exclusions}"
+        mvn -B test -Dtest="${exclusions}" -Dsurefire.failIfNoSpecifiedTests=false
