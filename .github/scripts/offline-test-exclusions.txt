@@ -1,0 +1,62 @@
+# Unit test classes that cannot run without a live MaxCompute project.
+#
+# build.yml runs `mvn -B test` with `-Dtest=!<name>,...` built from this file, so
+# a pull request gets a real test signal without publishing credentials. Every
+# class here builds a real Odps client in setUp()/@BeforeClass, and without an
+# access id it dies with "AccessId should not be empty." (or an assertion that
+# waits for a server-side error message). Readings: JDK 8, no credentials,
+# 2026-12-11, odps-console 0.58.2-public @ release/0.56.x.
+#
+# Keep this list short: delete a line as soon as the class uses a fake endpoint.
+
+# odps-console-basic -- 72 of 80 tests run offline
+InstanceRunnerTest
+InstanceRunningTest
+SetCommandTest
+
+# odps-console-sql -- 5 of 10 tests run offline
+SQLCostCommandTest
+
+# odps-console-public -- 7 of 46 tests run offline
+DescribeInstanceCommandTest
+DescribeProjectCommandTest
+DescribeTableCommandTest
+ExportMetaCommandTest
+HttpSubmitCommandTest
+ShowInstancesCommandTest
+ShowTablesCommandTest
+ShowViewsCommandTest
+StopInstanceCommandTest
+TopInstanceCommandTest
+WaitCommandTest
+
+# odps-console-dship -- 57 of 80 tests run offline
+DShipCommandTest
+OptionsBuilderTest
+PartitionHelperTest
+DownloadInstanceTest
+DownloadPartitionTest
+DownloadTableTest
+DownloadViewTest
+FileDownloaderTest
+SessionHistoryManagerTest
+SessionHistoryTest
+ParseDownloadCommandTest
+ParsePartitionSpecTest
+ParseUploadCommandTest
+BlockUploadTest
+BlockUpsertTest
+DshipUpdateResumeTest
+
+# odps-console-resource -- 16 of 21 tests run offline
+AddResourceCommandTest
+CreateFunctionCommandTest
+DescribeFunctionCommandTest
+
+# odps-console-xflow -- 35 of 51 tests run offline
+DescXFlowInstanceCommandTest
+DescribeOfflineModelCommandTest
+DropOfflineModelCommandTest
+ReadOfflineModelCommandTest
+ShowOfflineModelsCommandTest
+ShowXflowsCommandTest
