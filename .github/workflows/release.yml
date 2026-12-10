@@ -16,12 +16,33 @@ jobs:
       packages: write
     env:
       CMD_VERSION: ${{ github.ref }}
+      # fail = a tag that CHANGELOG.md does not describe stops the release
+      # before anything is published; placeholder = publish a short pointer body.
+      CHANGELOG_MISSING: fail
     steps:
       - name: Adjust CMD_VERSION
         run: echo "CMD_VERSION=${CMD_VERSION:1}" >> $GITHUB_ENV
 
       - name: Check out Git repository
         uses: actions/checkout@v2
+
+      - name: Build release notes from CHANGELOG.md
+        run: |
+          notes_file="$RUNNER_TEMP/release-notes.md"
+          if [ "${GITHUB_REF#refs/tags/}" = "$GITHUB_REF" ]; then
+            # workflow_dispatch on a branch: there is no tag to look up
+            echo "::warning::${GITHUB_EVENT_NAME:-workflow_dispatch} run on ${GITHUB_REF}, writing a placeholder release body"
+            printf 'Manual run of the Release workflow on %s; no tag, so CHANGELOG.md was not consulted.\n' \
+              "${GITHUB_REF#refs/heads/}" > "$notes_file"
+          else
+            args=""
+            if [ "$CHANGELOG_MISSING" = "placeholder" ]; then args="--allow-missing"; fi
+            python3 .github/scripts/changelog_release_notes.py \
+              --tag "${GITHUB_REF#refs/tags/}" \
+              --changelog CHANGELOG.md \
+              --output "$notes_file" $args
+          fi
+          echo "RELEASE_NOTES_PATH=$notes_file" >> "$GITHUB_ENV"
 
       - name: Install Java and Maven
         uses: actions/setup-java@v2
@@ -37,6 +58,7 @@ jobs:
         with:
           allowUpdates: true
           omitName: true
+          bodyPath: ${{ env.RELEASE_NOTES_PATH }}
           artifacts: 'odps-console-dist-public/target/odpscmd_public.zip'
           token: ${{ secrets.RELEASE_TOKEN }}
 
