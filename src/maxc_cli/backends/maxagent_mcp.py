@@ -19,6 +19,7 @@ Only stdlib HTTP is used, so this module adds no runtime dependency.
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 import urllib.error
@@ -28,6 +29,7 @@ from http.client import HTTPException
 from typing import Any, Callable
 from uuid import uuid4
 
+from .endpoints import validated_https_url
 from .enterprise_tls import https_context
 from .request_context import outbound_http_user_agent
 
@@ -392,3 +394,20 @@ def default_endpoint(region: str | None, *, site: str = "CN") -> str:
         raise ValueError("region must be an alphanumeric region id")
     prefix = "mcp" if site.upper() != "INTL" else "mcp-intl"
     return f"https://{prefix}.{cleaned}.maxcompute.aliyun.com/mcp"
+
+
+def configured_endpoint() -> str | None:
+    """The operator's MCP endpoint override, or None when the environment sets none."""
+    value = (os.environ.get("MAXC_MCP_ENDPOINT") or "").strip()
+    return validated_https_url(value, "MCP endpoint") if value else None
+
+
+def resolve_endpoint(region: str | None, configured: str | None = None, *, site: str = "CN") -> str:
+    """Environment override, then the configured endpoint, then the public default."""
+    override = configured_endpoint()
+    if override:
+        return override
+    selected = (configured or "").strip()
+    if selected:
+        return validated_https_url(selected, "MCP endpoint")
+    return default_endpoint(region, site=site)

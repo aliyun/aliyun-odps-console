@@ -481,6 +481,100 @@ class JobMixin(QueryMixin):
             raise translate_odps_error(exc, context="job") from exc
         return jobs, len(selected) > limit
 
+    def list_job_runs(self, *, project, start, end, limit, after, filters):
+        """Read the visible native instances in a fixed half-open window.
+
+        Args:
+            project: Exact FE project name.
+            start: Inclusive FE instance start time in Unix seconds.
+            end: Exclusive FE instance start time in Unix seconds.
+            limit: Maximum number of returned runs.
+            after: Optional newest-first position from the preceding page.
+            filters: Validated instance IDs, FE status and task type.
+
+        Returns:
+            A page of runs, the visible window count and the next position.
+        """
+        status = filters.get("status")
+        job_type = filters.get("jobType")
+        instance_ids = filters.get("instanceIds")
+        native_status = {
+            "running": "Running", "terminated": "Terminated", "suspended": "Suspended",
+            "failed": "Terminated", "cancelled": "Terminated",
+        }.get(status)
+        terminal_filter = native_status == "Terminated"
+        total = 0
+
+        def candidates(instances):
+            nonlocal total
+            for instance in instances:
+                instance_id = instance.id
+                if instance_ids is not None and instance_id not in instance_ids:
+                    continue
+                created = self._raw_attr(instance, "start_time")
+                if created is None:
+                    raise BackendConnectionError("FE returned an instance without its start time.")
+                submitted = int(created.timestamp())
+                if not start <= submitted < end:
+                    continue
+                raw_status = self._raw_attr(instance, "_status")
+                instance_status = str(getattr(raw_status, "value", raw_status) or "").lower()
+                if native_status and instance_status != native_status.lower():
+                    raise BackendConnectionError("FE returned an instance outside the requested lifecycle status.")
+                if job_type or terminal_filter:
+                    tasks = instance.get_task_statuses()
+                    if not tasks:
+                        raise FeatureUnavailableError("FE has no task details to verify the requested job filter.")
+                    if job_type:
+                        types = {task.type for task in tasks.values()}
+                        if any(not value for value in types):
+                            raise FeatureUnavailableError("FE did not return every task type needed for the filter.")
+                        if types != {job_type}:
+                            continue
+                    if terminal_filter:
+                        if any(task.status is None for task in tasks.values()):
+                            raise FeatureUnavailableError("FE did not return every task state needed for the filter.")
+                        states = {task.status.name for task in tasks.values()}
+                        if "FAILED" in states:
+                            instance_status = "failed"
+                        elif "CANCELLED" in states and states <= {"SUCCESS", "CANCELLED"}:
+                            instance_status = "cancelled"
+                        elif states != {"SUCCESS"}:
+                            raise FeatureUnavailableError("FE did not return a final outcome for every task.")
+                        if instance_status != status:
+                            continue
+                total += 1
+                key = (submitted, instance_id)
+                if after is None or key < after:
+                    yield key, instance, instance_status
+
+        try:
+            params = {"project": project, "start_time": start, "end_time": end}
+            if native_status:
+                params["status"] = native_status
+            instances = self.client.list_instances(**params)
+            selected = nlargest(limit + 1, candidates(instances), key=lambda item: item[0])
+            runs = []
+            for (submitted, instance_id), instance, instance_status in selected[:limit]:
+                finished = self._raw_attr(instance, "end_time")
+                runs.append({
+                    "jobRef": {"project": project, "instanceId": instance_id},
+                    "status": instance_status or None,
+                    "owner": self._raw_attr(instance, "owner"),
+                    "signature": None,
+                    "submitTime": submitted,
+                    "startTime": None,
+                    "endTime": int(finished.timestamp()) if finished is not None else None,
+                    "duration": None,
+                    "inputBytes": None,
+                    **({"jobType": job_type} if job_type else {}),
+                })
+        except MaxCError:
+            raise
+        except Exception as exc:
+            raise translate_odps_error(exc, context="job") from exc
+        return runs, total, selected[limit - 1][0] if len(selected) > limit else None
+
     # Private methods for job handling
 
     def _get_instance(

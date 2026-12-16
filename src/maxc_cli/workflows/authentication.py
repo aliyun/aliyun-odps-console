@@ -19,8 +19,10 @@ from ..auth.settings import (
     load_odps_env,
     mask_access_id,
     missing_odps_settings,
+    odps_identity_source,
     resolve_odps_settings,
 )
+from ..backends.fe.auth import verify_regional_sts_identity
 from ..backends.fe.errors import translate_odps_error
 from ..config import (
     AuthConfig,
@@ -86,7 +88,6 @@ def _whoami_validation_failed_envelope(
     payload, base_warnings = build_odps_identity_payload(
         client=None,
         settings=settings,
-        allowed_operations=self.config.allowed_operations,
         identity_source=identity_source,
         auth_type=auth_type,
         token_expires_at=settings.get("token_expires_at"),
@@ -613,7 +614,6 @@ def auth_login(
             "region": resolved_auth.region_name,
             "endpoint": resolved_auth.endpoint,
             "project_owner": None,
-            "allowed_operations": self.config.allowed_operations,
             "saved": True,
             "validated": False,
         }
@@ -1106,6 +1106,12 @@ def auth_logout(
 
 def auth_whoami(self) -> 'Envelope':
     if self.backend is None:
+        if not self.config.default_project:
+            settings, sources, _ = resolve_odps_settings(self.config)
+            if not settings.get("project") and infer_auth_provider(self.config, settings) == "sts_token":
+                envelope = _projectless_sts_whoami(self, settings, sources)
+                self.log("auth.whoami", envelope.status, envelope.metadata)
+                return envelope
         try:
             self.backend = self._create_backend(self.config, cache=self._lazy_cache)
             self.remote_jobs = getattr(self.backend, "supports_remote_jobs", False)
@@ -1160,6 +1166,46 @@ def auth_whoami(self) -> 'Envelope':
     )
     self.log("auth.whoami", envelope.status, envelope.metadata)
     return envelope
+
+
+def _projectless_sts_whoami(
+    self, settings: 'dict[str, str | None]', sources: 'dict[str, str]',
+) -> 'Envelope':
+    warnings: list[str] = []
+    validation_status = "verified"
+    try:
+        auth = resolve_auth_connection(self.config, require_project=False)
+    except ValidationError as exc:
+        if (exc.context or {}).get("missing_fields") != ["endpoint"]:
+            return self._unauthenticated_whoami_envelope(warnings=[exc.message])
+        validation_status = "configuration_only"
+        warnings.append("STS credentials are configured. Set a MaxCompute endpoint or region to verify them.")
+    else:
+        try:
+            verify_regional_sts_identity(auth)
+        except MaxCError as exc:
+            validation_status = "failed"
+            warnings.append(f"Regional MaxCompute identity verification failed ({exc.error_code}).")
+
+    authenticated = validation_status == "verified"
+    payload, identity_warnings = build_odps_identity_payload(
+        client=None,
+        settings=settings,
+        identity_source=odps_identity_source(sources),
+        auth_type="sts_token",
+        token_expires_at=settings.get("token_expires_at"),
+        authenticated=authenticated,
+        validation_status=validation_status,
+    )
+    if authenticated:
+        payload["validation_source"] = "ListProjects"
+    return Envelope(
+        command="auth.whoami",
+        status="success",
+        data=payload,
+        metadata={"project": None, "config_sources": [str(path) for path in self.config.sources]},
+        agent_hints=AgentHints(actions=[action("agent.context")], warnings=identity_warnings + warnings),
+    )
 
 
 def auth_can_i(
@@ -1232,7 +1278,6 @@ def _validate_auth_config(
     return build_odps_identity_payload(
         client=client,
         settings=resolved.settings,
-        allowed_operations=self.config.allowed_operations,
         identity_source=resolved.identity_source,
         auth_type=resolved.auth_type,
         token_expires_at=resolved.token_expires_at,
@@ -1259,7 +1304,6 @@ def _unauthenticated_whoami_envelope(
         "region": self.config.default_region or None,
         "endpoint": self.config.auth.endpoint,
         "project_owner": None,
-        "allowed_operations": self.config.allowed_operations,
         "auth_options": build_auth_options(default_global_config_path()),
     }
     unauth_metadata = {

@@ -322,7 +322,7 @@
         "nickname": "os_my_quota"
       },
       "wire": [
-        "POST ListQuotaRecentlyActiveProjects /api/v1/quotas/os_my_quota/recentlyActiveProjects"
+        "POST ListQuotaRecentlyActiveProjects /api/v1/quotas/read_pool/recentlyActiveProjects"
       ]
     },
     "quota.plan.effective": {
@@ -330,7 +330,7 @@
         "nickname": "os_my_quota"
       },
       "wire": [
-        "GET GetEffectivePlan /api/v1/quotas/os_my_quota/effectivePlan/"
+        "GET GetEffectivePlan /api/v1/quotas/read_pool/effectivePlan/"
       ]
     },
     "quota.plan.get": {
@@ -339,7 +339,7 @@
         "planName": "weekday"
       },
       "wire": [
-        "GET GetQuotaPlan /api/v1/quotas/os_my_quota/plans/weekday"
+        "GET GetQuotaPlan /api/v1/quotas/read_pool/plans/weekday"
       ]
     },
     "quota.plan.list": {
@@ -347,7 +347,7 @@
         "nickname": "os_my_quota"
       },
       "wire": [
-        "GET ListQuotasPlans /api/v1/quotas/os_my_quota/plans"
+        "GET ListQuotasPlans /api/v1/quotas/read_pool/plans"
       ]
     },
     "quota.routing-rule.get": {
@@ -373,7 +373,7 @@
         "displayTimezone": "UTC+8"
       },
       "wire": [
-        "GET GetQuotaSchedule /api/v1/quotas/os_my_quota/schedule"
+        "GET GetQuotaSchedule /api/v1/quotas/read_pool/schedule"
       ]
     },
     "schedule.maxagent.get": {

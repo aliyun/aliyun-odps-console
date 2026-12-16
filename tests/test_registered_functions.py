@@ -101,7 +101,7 @@ def test_metadata_permission_and_missing_function_are_distinct(monkeypatch, erro
         assert "Function Execute" in raised.value.suggestion
         assert all("--table" not in step for step in raised.value.to_payload().recovery_steps)
     else:
-        assert "list-functions" in raised.value.suggestion
+        assert "catalog function list" in raised.value.suggestion
 
 
 def test_function_pages_are_bounded_and_cursor_scope_is_checked_before_remote_work():

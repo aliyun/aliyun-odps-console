@@ -340,7 +340,7 @@ def run_ops_write(backend, command, request):
                           query={"taskId": task_id}).get("data")
         if (not isinstance(detail, dict) or detail.get("taskId") != task_id
                 or detail.get("agentType") != "MaxAgent-Ops"):
-            raise ValidationError("The exact schedule is outside the Ops Agent scope.")
+            raise ValidationError("Select a MaxAgent schedule managed by this command.")
     query, body = _request_parts(operation, request, api.region)
     if command == "meta.project.update-properties" and "settings" in request:
         operation = OPS_WRITES["meta.project.update-description"]

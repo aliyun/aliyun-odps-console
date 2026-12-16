@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 
 def register(subparsers):
-    schedule = _make_parser(subparsers, "schedule", "schedule", help="Manage MaxAgent Ops schedules")
+    schedule = _make_parser(subparsers, "schedule", "schedule", help="Manage MaxAgent schedules")
     schedule_commands = _add_required_subparsers(schedule, dest="schedule_command")
     _add_ops_write_commands(schedule_commands, "schedule")
     for name, section, summary in (

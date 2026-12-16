@@ -231,7 +231,7 @@ def meta_list_tables(
                 "description": table.get("description"),
                 "partition_columns": [
                     c.get("name") if isinstance(c, dict) else str(c)
-                    for c in table.get("partition_columns", [])
+                    for c in table.get("partition_columns", table.get("partitions", [])) or []
                 ],
             }
             for table in tables
@@ -279,7 +279,13 @@ def meta_list_tables(
     )
 
     schema_label = effective_schema
+    metadata["metadata_complete"] = False
     insights = [f"Table list served from {source}."]
+    if rows:
+        insights.append(
+            "List results are summaries. Empty partition_columns, descriptions and default table types "
+            "are not verified. Use catalog table describe for the requested table before reporting details."
+        )
     if namespace_model == "3-tier" and effective_schema:
         insights.append(f"Use schema-qualified names in SQL: `{schema_label}.<table_name>`")
     elif namespace_model == "3-tier":
@@ -787,7 +793,7 @@ def meta_search(
         search_warnings = []
     if source != "catalog" and not cached_tables:
         search_warnings.append(
-            "No metadata cache was used. Run `maxc meta cache build` to speed up future lookups."
+            "No metadata cache was used. Run `maxc catalog cache build` to speed up future lookups."
         )
     envelope = Envelope(
         command="meta.search",

@@ -23,6 +23,11 @@ Keep an authenticated identity unless the user asked to change it. Project
 selection and credential selection are separate decisions; a permission error
 does not by itself prove that credentials are invalid.
 
+With STS credentials and a MaxCompute endpoint or region, `auth whoami` can
+verify the current connection before project selection. A regional verification
+reports `validation_source=ListProjects`. Project-scoped identity fields may
+be empty. Commands that work on project data still require a project.
+
 ## OAuth
 
 OAuth is the preferred interactive public-cloud method because the Agent does

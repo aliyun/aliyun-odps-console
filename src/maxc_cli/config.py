@@ -1,5 +1,6 @@
 
 import os
+import re
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -374,7 +375,6 @@ class MaxCConfig:
     default_format: 'str'
     default_region: 'str'
     project_context: 'str'
-    allowed_operations: 'list[str]'
     cost_threshold_cu: 'float'
     sensitive_columns: 'list[str]'
     masking_enabled: 'bool'
@@ -386,6 +386,7 @@ class MaxCConfig:
     sources: 'list[Path]'
     mcqa: 'McqaConfig' = field(default_factory=McqaConfig)
     mcp: 'McpConfig' = field(default_factory=McpConfig)
+    mode: 'str' = "public"
     result_read_timeout: 'int' = 300
     # Only set in memory for this invocation, never loaded or saved from YAML.
     command_project: 'str | None' = None
@@ -718,6 +719,19 @@ def _reject_untrusted_workspace_auth(
     )
 
 
+_NCS_COMMAND_RE = re.compile(r"(?:^|[\s/\\'\"])ncs(?=$|[\s'\"])", re.IGNORECASE)
+
+
+def _logs_in_with_ncs(auth: 'AuthConfig') -> bool:
+    """NCS issues credentials for the internal deployment, so its login implies internal mode."""
+    if (auth.provider or "").strip().lower() == "ncs":
+        return True
+    return any(
+        command and _NCS_COMMAND_RE.search(command)
+        for command in (auth.external.process_command, auth.ncs.process_command)
+    )
+
+
 def load_config(
     cwd: 'Path', explicit_path: 'Path | None' = None, *, user_only: bool = False
 ) -> 'MaxCConfig':
@@ -767,6 +781,14 @@ def load_config(
     mcp = McpConfig.from_mapping(mcp_payload)
     mcp.endpoint_from_workspace = mcp_endpoint_from_workspace
 
+    configured_mode = str(merged.get("mode") or "").strip().lower()
+    if not configured_mode:
+        mode = "internal" if _logs_in_with_ncs(auth) else "public"
+    elif configured_mode in {"public", "internal"}:
+        mode = configured_mode
+    else:
+        raise ValidationError("The `mode` configuration must be `public` or `internal`.")
+
     # Priority: env var > config file > auth > default.
     # Exception: when auth.provider is explicitly configured, auth.project takes
     # priority over env vars — env vars must not silently reroute to a different
@@ -804,9 +826,6 @@ def load_config(
     if isinstance(result_read_timeout, bool) or not isinstance(result_read_timeout, int) or result_read_timeout <= 0:
         raise ValidationError("The `result_read_timeout` configuration must be a positive integer in seconds.")
     project_context = str(merged.get("project_context", "")).strip()
-    allowed_operations = [
-        str(item).upper() for item in merged.get("allowed_operations", ["SELECT"])
-    ]
     cost_threshold_cu = float(merged.get("cost_threshold_cu", 50))
     masking_cfg = merged.get("masking", {}) or {}
     masking_enabled = bool(masking_cfg.get("enabled", False))
@@ -848,7 +867,6 @@ def load_config(
         default_format=default_format,
         default_region=default_region,
         project_context=project_context,
-        allowed_operations=allowed_operations,
         cost_threshold_cu=cost_threshold_cu,
         sensitive_columns=sensitive_columns,
         masking_enabled=masking_enabled,
@@ -856,6 +874,7 @@ def load_config(
         auth=auth,
         mcqa=mcqa,
         mcp=mcp,
+        mode=mode,
         result_read_timeout=result_read_timeout,
         state_dir=state_dir,
         cache_dir=cache_dir,

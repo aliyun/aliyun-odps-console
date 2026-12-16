@@ -1,5 +1,40 @@
 # Changelog
 
+## [Unreleased]
+
+## [0.11.0] — 2026-12-16
+
+### Added
+- Trace DataWorks table and column lineage and look up a table's output history with `catalog table lineage`, `catalog column lineage` and `catalog table outputs`.
+- Use the read-only `dataworks` commands to find workspaces, inspect tasks, follow scheduled instances and their dependencies, and check existing data quality scans and runs. The bundled Skill explains how to request access and choose the correct workspace, schema and scan.
+- Inspect semantic lineage, look up project audit history, and plan a Standard to HA Quota restore without applying changes.
+
+### Fixed
+- Read tables in non-default schemas with older PyODPS versions. Verify STS identities without a default project and resolve regional knowledge when no project is selected.
+- Resolve scoped Quota names before reading plans and schedules. Distinguish rejected requests from transient connection failures.
+
+### Changed
+- Use OpenAPI endpoint terminology in CLI messages and document `MAXCOMPUTE_OPENAPI_ENDPOINT` as the primary setting. Existing endpoint aliases remain supported.
+- Use the ODPS front end for project-scoped `job list` windows. The window filters on the FE instance start time and uses a new continuation cursor. Unfiltered status is the FE lifecycle, `submitted` is available only through the observation index, and `--job-type` matches native task types. The FE list does not provide execution start, duration, signature, input bytes, or unfiltered job type. Quota and same-signature history still use the observation index and report its coverage limits.
+
+## [0.10.1] — 2026-12-09
+
+### Fixed
+- Accept table names that start with a digit, such as `1_10`, in `catalog table describe`, `catalog table freshness`, `catalog partition`, `data sample`, `data profile`, `data download`, `data upload`, and the FE table permission checks. Names that are only digits, and SQL fragments, are still rejected.
+- Name the current command in error suggestions. The SQL AI Tuning, metadata cache, schema list, and function list suggestions now use `tenant settings get`, `catalog cache build`, `catalog schema list`, and `catalog function list` instead of the retired `meta` spellings.
+- Name `agent mcp serve` in the MCP bridge description, client configuration example, startup banner, and server instructions. The retired `mcp serve` spelling no longer parses.
+
+### Added
+- Set `mode: internal` in the configuration to hide commands that need public-cloud OpenAPI, BSS, MCP, or the Catalog-backed semantic service from `-h` listings. Hidden commands still run when invoked by name. In that mode `agent manifest` reports the mode, the endpoint overrides, the hidden commands, and each command's planes and reachability. Set an endpoint override to list the commands that override reaches.
+- Turn on internal mode automatically for an NCS login: an external or legacy NCS credential command that invokes `ncs`, and a legacy `provider: ncs` configuration, resolve to `mode: internal`. An explicit `mode` key in the configuration still wins.
+
+### Changed
+- Remove `allowed_operations` from the configuration and from every payload that echoed it (`auth whoami`, `auth login`, `agent context`). The value was only read from the configuration and copied into the response; nothing gated on it, so `["SELECT"]` misread as a write restriction. Existing `allowed_operations` keys in a configuration file are ignored. Write access is still decided by `--force` and reported in the `safety` block, whose own `allowed_operations` describes the current statement and is unchanged.
+- Skip the connection-region check for signed OpenAPI and BSS calls in internal mode. A deployment without a region must set `MAXCOMPUTE_OPENAPI_ENDPOINT` (`MAXC_OPS_MAXCOMPUTE_ENDPOINT` as fallback); such a request carries no region. Public mode still requires `auth.region_name` or `default_region`.
+- Use `MAXCOMPUTE_OPENAPI_ENDPOINT` to override the regional MaxCompute OpenAPI hostname. `MAXC_OPS_MAXCOMPUTE_ENDPOINT` remains a fallback during migration. Any bare hostname the deployment needs is accepted, optionally with a port; the regional public host is no longer required.
+- Override the BSS host with `MAXCOMPUTE_BSS_ENDPOINT` (`MAXC_OPS_BSS_ENDPOINT` as fallback) and the MCP endpoint with `MAXC_MCP_ENDPOINT`. Signed and bearer sources report the host they used in `provenance`.
+- Stop printing the `Internal mode: N command(s) ... are hidden from this listing` note in `-h` listings. Internal mode still leaves those commands out of the listing, they still run when invoked by name, and `agent manifest` still reports the mode, the endpoint overrides, the hidden commands, and each command's planes and reachability.
+
 ## [0.10.0]
 
 ### Fixed

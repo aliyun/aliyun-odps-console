@@ -704,7 +704,6 @@ def test_auth_login_oauth_persists_refreshable_identity_in_one_commit(
                 "region": auth.region_name,
                 "endpoint": auth.endpoint,
                 "project_owner": None,
-                "allowed_operations": [],
             },
             [],
         ),

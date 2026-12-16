@@ -19,8 +19,6 @@ def _make_config(tmp_path: Path) -> Path:
         "default_region: cn-hangzhou\n"
         "default_format: json\n"
         "project_context: testing\n"
-        "allowed_operations:\n"
-        "  - SELECT\n"
         "cost_threshold_cu: 100\n"
         "sensitive_columns: []\n"
     )

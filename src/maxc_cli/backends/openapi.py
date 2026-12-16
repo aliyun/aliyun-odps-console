@@ -8,6 +8,7 @@ from ..exceptions import (
     FeatureUnavailableError,
     NotFoundError,
     PermissionDeniedError,
+    ValidationError,
 )
 from .enterprise_tls import merged_ca_bundle_path
 from .request_context import outbound_http_user_agent
@@ -15,10 +16,13 @@ from .request_context import outbound_http_user_agent
 _SQL_AI_TUNING_READS = {"GetSqlAiTuningStats", "GetSqlAiTuningSavingsRanking", "ListSqlAiTuningTopJobs"}
 
 
-def source_provenance(region, action, request_id=None, *, service):
+def source_provenance(region, action, request_id=None, *, service, host=None):
     if not isinstance(request_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}", request_id):
         request_id = None
-    return {"provider": service, "action": action, "requestId": request_id, "region": region}
+    provenance = {"provider": service, "action": action, "requestId": request_id, "region": region}
+    if host:
+        provenance["host"] = host
+    return provenance
 
 
 class SignedOpenAPI:
@@ -31,7 +35,7 @@ class SignedOpenAPI:
         self.style = style
 
     def provenance(self, action, request_id=None, *, service):
-        return source_provenance(self.region, action, request_id, service=service)
+        return source_provenance(self.region, action, request_id, service=service, host=self.endpoint)
 
     def request(self, action, path, *, method, query, body, write, binary, request_body_type, decimal_text):
         from alibabacloud_tea_openapi.client import Client
@@ -89,11 +93,16 @@ class SignedOpenAPI:
                         raise FeatureUnavailableError(
                             "SQL AI Tuning is not enabled for the current MaxCompute tenant.",
                             suggestion="Ask your MaxCompute tenant administrator to check the switch with "
-                                       "maxc meta tenant settings get sql-ai-tuning, enable it, and configure "
+                                       "maxc tenant settings get sql-ai-tuning, enable it, and configure "
                                        "the projects to tune in MaxAgent, then retry.",
                             context={**context, "feature": "AI_TUNNING", "reason": "tenant_feature_switch_missing"},
                         ) from exc
                 raise NotFoundError("The requested source resource was not found.", context=context) from exc
+            if not write and str(status) == "400" and (
+                code in ("QUOTA_PLAN_SCHEMA_INVALID", "QUOTA_UNKNOWN_NICKNAME")
+                or (action == "GetQuotaSchedule" and code == "ILLEGAL_REQUEST")
+            ):
+                raise ValidationError(f"OpenAPI rejected the Quota request: {code}.", context=context) from exc
             message = getattr(exc, "message", "")
             if str(status) == "400" and code == "ILLEGAL_ARGUMENT" and isinstance(message, str):
                 if action == "ListJobMetric":
@@ -109,7 +118,10 @@ class SignedOpenAPI:
                         "The historical metrics source could not resolve the requested Quota.",
                         context=context,
                     ) from exc
-            message = "Change outcome is unverified; read back before any further action." if write else "The existing Ops API did not return a usable response."
+            message = (
+                "Change outcome is unverified; read back before any further action." if write
+                else "The OpenAPI endpoint did not return a usable response."
+            )
             raise BackendConnectionError(message, context=context) from exc
         if binary and isinstance(result, dict):
             return result
@@ -119,18 +131,11 @@ class SignedOpenAPI:
                 payload = json.loads(payload, parse_float=str)
             except ValueError as exc:
                 raise BackendConnectionError("The billing source returned malformed JSON.") from exc
-        request_id = payload.get("requestId") if isinstance(payload, dict) else None
+        request_id = (payload.get("requestId") or payload.get("RequestId")) if isinstance(payload, dict) else None
         if not request_id and isinstance(result, dict):
             headers = {key.lower(): value for key, value in (result.get("headers") or {}).items()}
             request_id = self.provenance(action, headers.get("x-acs-request-id"), service=self.service)["requestId"]
-        if not isinstance(payload, dict) or payload.get("Success") is False or (
-            payload.get("isSuccess") is False or payload.get("success") is False
-        ):
-            origin = self.provenance(action, request_id, service=self.service)
-            code = payload.get("errorCode") if isinstance(payload, dict) else None
-            if isinstance(code, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", code):
-                origin["sourceCode"] = code
-            raise BackendConnectionError("The Ops source rejected the request or returned an invalid envelope.", context=origin)
+        self._validate_response(action, payload, request_id)
         if request_id and not payload.get("requestId"):
             payload = {**payload, "requestId": request_id}
         if write:
@@ -142,5 +147,17 @@ class SignedOpenAPI:
                     source["sourceCode"] = code
                 if type(status) is int:
                     source["httpStatus"] = status
-                raise BackendConnectionError("The Ops API rejected the requested change.", context=source)
+                raise BackendConnectionError("OpenAPI rejected the requested change.", context=source)
         return payload
+
+    def _validate_response(self, action, payload, request_id):
+        if not isinstance(payload, dict) or payload.get("Success") is False or (
+            payload.get("isSuccess") is False or payload.get("success") is False
+        ):
+            origin = self.provenance(action, request_id, service=self.service)
+            code = payload.get("errorCode") if isinstance(payload, dict) else None
+            if isinstance(code, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", code):
+                origin["sourceCode"] = code
+            raise BackendConnectionError(
+                "The OpenAPI endpoint rejected the request or returned an invalid response.", context=origin,
+            )

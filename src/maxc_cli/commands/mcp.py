@@ -38,7 +38,7 @@ def register(subparsers):
             "annotated readOnly.\n"
             "\n"
             "Requires `mcp.enabled: true`. Point an MCP client at this process, e.g.\n"
-            '  {"command": "maxc", "args": ["mcp", "serve"]}'
+            '  {"command": "maxc", "args": ["agent", "mcp", "serve"]}'
         ),
         formatter_class=AliyunRawTextFormatter,
     )
@@ -70,7 +70,7 @@ def _handle_mcp_serve(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) ->
     if args.protocol_version:
         # Reserved for a future negotiation override; nothing varies on it today.
         print(
-            "maxc mcp serve: --protocol-version is accepted but ignored; "
+            "maxc agent mcp serve: --protocol-version is accepted but ignored; "
             "the version is negotiated with the client.",
             file=args.stderr or sys.stderr,
         )
@@ -78,7 +78,7 @@ def _handle_mcp_serve(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) ->
         client = app._mcp_client()
         tools = client.list_tools()
     except Exception as exc:  # noqa: BLE001 -- startup failures must not touch stdout
-        print(f"maxc mcp serve: cannot start: {exc}", file=args.stderr or sys.stderr)
+        print(f"maxc agent mcp serve: cannot start: {exc}", file=args.stderr or sys.stderr)
         suggestion = getattr(exc, "suggestion", None)
         if suggestion:
             print(f"  {suggestion}", file=args.stderr or sys.stderr)
@@ -96,7 +96,7 @@ def _handle_mcp_serve(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) ->
         client,
         read=sys.stdin.buffer,
         write=sys.stdout.buffer,
-        log=lambda message: print(f"maxc mcp serve: {message}", file=args.stderr or sys.stderr),
+        log=lambda message: print(f"maxc agent mcp serve: {message}", file=args.stderr or sys.stderr),
         server_version=__version__,
         allow_write=args.allow_write,
         tools=tools,

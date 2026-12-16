@@ -86,7 +86,9 @@ def agent_context(self) -> 'Envelope':
     capabilities = {
         "remote_jobs": getattr(self.backend, "supports_remote_jobs", True) if self.backend else True,
         "cost_check": getattr(self.backend, "supports_cost_check", True) if self.backend else True,
-        "lineage": False,  # Always false for current ODPS backend
+        # This is local routing information only, not a DataWorks access check.
+        "lineage": bool(os.environ.get("MAXCOMPUTE_DATAWORKS_ENDPOINT") if self.config.mode == "internal"
+                        else effective_settings.get("region_name")),
         # Reported from configuration only; probing the MCP endpoint would make
         # this local command reach the network.
         "knowledge_base": bool(self.config.mcp.enabled),
@@ -118,7 +120,6 @@ def agent_context(self) -> 'Envelope':
         "network_checked": False,
         "auth_status": auth_status,
         "project_context": self.config.project_context,
-        "allowed_operations": self.config.allowed_operations,
         "cost_threshold_cu": self.config.cost_threshold_cu,
         "sensitive_columns": self.config.sensitive_columns,
         "capabilities": capabilities,

@@ -35,6 +35,7 @@ OPS_REQUEST_EXAMPLES = {
     "auth.check-table-acl": {**_OPS_TABLE, "action": "select"},
     "auth.table-grants": _OPS_TABLE,
     "auth.user-permissions": {"project": "my_proj", "userName": "ALIYUN$example"},
+    "quota.ha-restore.plan": {"source": "standard_pool", "target": "ha_pool", "timezone": "UTC+8"},
     "auth.project-audit": {"projects": ["my_proj"], "dimensions": ["trusted"]},
     "auth.role-policy": {**_OPS_PROJECT, "role": "analytics"},
     "auth.trusted-projects": _OPS_PROJECT,
@@ -237,10 +238,10 @@ SAMPLES: dict[str, str] = {
         "maxc knowledge search \"dynamic filter\" --limit 5 --context-lines 3 --json"
     ),
     # ── mcp ────────────────────────────────────────────────────────────────
-    "mcp": 'maxc mcp serve   # point an MCP client at {"command": "maxc", "args": ["mcp", "serve"]}',
+    "mcp": 'maxc agent mcp serve   # point an MCP client at {"command": "maxc", "args": ["agent", "mcp", "serve"]}',
     "mcp.serve": (
-        'maxc mcp serve\n'
-        '# MCP client config: {"command": "maxc", "args": ["mcp", "serve"]}'
+        'maxc agent mcp serve\n'
+        '# MCP client config: {"command": "maxc", "args": ["agent", "mcp", "serve"]}'
     ),
     "meta.search-columns": (
         "maxc meta search-columns user_id\n"
@@ -251,6 +252,18 @@ SAMPLES: dict[str, str] = {
         "maxc meta latest-partition default.events\n"
         "maxc meta latest-partition default.events --project my_proj --json"
     ),
+    "dataworks.column-lineage": "maxc dataworks column-lineage --column-guid odps.my_proj.events.user_id --direction up --json",
+    "dataworks.workspace.list": "maxc dataworks workspace list --tenant --json",
+    "dataworks.workspace.get": "maxc dataworks workspace get --workspace-id 17 --json",
+    "dataworks.task.list": "maxc dataworks task list --workspace-id 17 --env Prod --name events --json",
+    "dataworks.instance.list": "maxc dataworks instance list --workspace-id 17 --env Prod --biz-date 2026-12-15 --status Failure --json",
+    "dataworks.instance.get": "maxc dataworks instance get --instance-id 1001 --json",
+    "dataworks.instance.dependencies": "maxc dataworks instance dependencies --instance-id 1001 --direction up --json",
+    "dataworks.quality.scans": "maxc dataworks quality scans --workspace-id 17 --json",
+    "dataworks.quality.runs": "maxc dataworks quality runs --workspace-id 17 --scan-id 5 --json",
+    "dataworks.quality.get": "maxc dataworks quality get --run-id 42 --json",
+    "meta.lineage": "maxc meta lineage events --project my_proj --direction up --json",
+    "meta.outputs": "maxc meta outputs --table-guid odps.my_proj.events --start-date 2026-01-01 --end-date 2026-01-02 --json",
     "meta.freshness": (
         "maxc meta freshness default.events\n"
         "maxc meta freshness default.events --project my_proj --json"

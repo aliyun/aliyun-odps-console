@@ -50,6 +50,14 @@ def register(subparsers):
             child.add_argument("--compare-to", choices=["USER_DRAFT", "SYSTEM_SUGGESTIONS", "PUBLISHED"],
                                help="Second source to compare with --source")
             child.add_argument("--expected-spec-id", help="Require the previously observed package ID")
+        if operation == "get":
+            child.add_argument("--lineage", action="store_true", help="Read the current column lineage graph for the selected source")
+            child.add_argument("--lineage-node", type=int, help="Return incoming and outgoing edges for this graph node index")
+            child.add_argument("--lineage-page-size", type=positive_int, help="Return a page of up to 500 graph records")
+            child.add_argument("--lineage-page-offset", type=int, help="Continue at nextOffset with the previous --expected-revision")
+            child.add_argument("--expected-revision", help="Guard the current lineage source revision")
+        if operation in ("export", "publish"):
+            child.add_argument("--include-lineage", action="store_true", help="Read and verify the exact column lineage revision")
         if operation == "export":
             child.add_argument("--output", required=True, help="Destination path for the exported JSON document")
             child.add_argument("--overwrite", action="store_true", help="Replace an existing output file")
@@ -102,6 +110,10 @@ def register(subparsers):
     generate.add_argument("--data-scan-name", help="Existing or new DataScan name, depending on --selection")
     generate.add_argument("--execution-project", help="Project that executes a newly created DataScan")
     generate.add_argument("--generation-scopes", help="Comma-separated DataScan generation scopes")
+    generate.add_argument("--lineage-start-date", help="Inclusive UTC date (YYYY-MM-DD) for explicit LINEAGE create-new")
+    generate.add_argument("--lineage-end-date-exclusive", help="Exclusive UTC date (YYYY-MM-DD) for explicit LINEAGE create-new")
+    generate.add_argument("--lineage-upstream-depth", type=int, help="Upstream depth for explicit LINEAGE create-new")
+    generate.add_argument("--lineage-downstream-depth", type=int, help="Downstream depth for explicit LINEAGE create-new")
     generate.add_argument("--yes", action="store_true", help="Confirm the exact DataScan action")
     status = _make_parser(
         suggestion_commands, "status", "semantic.suggestions.status", help="Read a DataScan job without initiating a run",
@@ -130,7 +142,9 @@ def _handle_semantic(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> 
             "output", "overwrite", "file", "yes", "plan_digest", "expected_spec_id", "expected_revision",
             "sections", "compare_to", "query", "project", "schema", "table", "tables", "section_hashes",
             "max_packages", "max_tokens", "data_scan_name", "job_id", "cursor", "selection",
-            "execution_project", "generation_scopes", "expected_draft_revision", "expected_suggestions_revision")
+            "execution_project", "generation_scopes", "expected_draft_revision", "expected_suggestions_revision",
+            "lineage", "lineage_node", "lineage_page_size", "lineage_page_offset", "include_lineage",
+            "lineage_start_date", "lineage_end_date_exclusive", "lineage_upstream_depth", "lineage_downstream_depth")
     options = {key: getattr(args, key) for key in keys if hasattr(args, key)}
     operation = args.resolved_command.removeprefix("semantic.")
     envelope = app.semantic_manage(operation, namespace=args.namespace, **options)

@@ -21,6 +21,8 @@ from .upgrade import require
 
 EMULATOR = "maxcompute/maxcompute-emulator:1.2.0@sha256:c4f708449e309cdb6900641b7d90097e6c9b2633a943dac382c27683fc3daf5f"
 PROJECT = "test_project"
+JOB_WINDOW = ("2026-12-10T10:03:27+0000", "2026-12-10T12:03:27+0000")
+JOB_WINDOW_OUTCOMES = {"terminated": "Success", "failed": "Failed", "cancelled": "Cancelled"}
 MCP_TOKEN = "mcpc_release-e2e-token"
 DATA_SCAN = "/api/catalog/v1alpha/namespaces/123456/dataScans/fixture_scan"
 SEMANTIC_COLLECTION = "/api/catalog/v1alpha/namespaces/123456/semanticSpecs"
@@ -117,6 +119,25 @@ class WireHandler(BaseHTTPRequestHandler):
 
     def xml(self, body, *, headers=()):
         self.respond(body, content_type="application/xml", headers=headers)
+
+
+def dataworks_page(action, query):
+    guid = "odps.test_project.events"
+    base = {"TableGuid": [guid], "PageSize": ["1"]}
+    if action == "GetMetaTableLineage":
+        base["Direction"] = ["up"]
+        if query == base:
+            return {"DataEntityList": [{"TableGuid": "odps.test_project.raw_events", "TableName": "raw_events"}],
+                    "HasNext": True, "NextPrimaryKey": "opaque+/="}
+        if query == {**base, "NextPrimaryKey": ["opaque+/="]}:
+            return {"DataEntityList": [], "HasNext": False}
+    if action == "GetMetaTableOutput":
+        base.update({"StartDate": ["2026-12-14"], "EndDate": ["2026-12-15"]})
+        if query == {**base, "PageNumber": ["1"]}:
+            return {"DataEntityList": [{"TableGuid": guid, "ProjectId": 17, "TaskId": "42",
+                                        "TaskInstanceId": 1001, "EndTime": "2026-12-15 02:03:04"}],
+                    "PageNumber": 1, "PageSize": 1, "TotalCount": 1}
+    return None
 
 
 class Catalog:
@@ -278,6 +299,11 @@ def fixtures(root, upstream):
                 )
             elif self.command == "GET" and path == f"/projects/{PROJECT}/roles/fixture" and "users" in params:
                 self.xml("<Users><User><ID>123456</ID><DisplayName>fixture@example.invalid</DisplayName></User></Users>")
+            elif self.command == "GET" and path == "/quotas/os_my_quota":
+                require(params.get("region") == ["cn-shanghai"], "Quota used the wrong region")
+                self.xml("<Quota><ID>10002</ID><Name>os_my_quota</Name><Nickname>read_pool</Nickname>"
+                         "<Region>cn-shanghai</Region><TenantId>123456</TenantId>"
+                         "<ResourceSystemType>FUXI_OFFLINE</ResourceSystemType><Status>ON</Status></Quota>")
             elif self.command == "GET" and path in {"/quotas", "/quotas/analytics"}:
                 require(params.get("region") == ["cn-shanghai"], "Quota used the wrong region")
                 quota = ("<Quota><ID>10001</ID><Name>analytics</Name><Nickname>analytics</Nickname>"
@@ -315,6 +341,17 @@ def fixtures(root, upstream):
                 self.respond({"jobs": [{"name": "fixture stage", "instances": [{"id": "fixture_worker", "logId": "fixture_worker_log"}]}]})
             elif self.command == "GET" and "log" in params:
                 self.respond("fixture worker log", content_type="text/plain")
+            elif self.command == "GET" and path.endswith("/instances") and params.get("daterange") == ["1796897007:1796904207"]:
+                require(path == f"/projects/{PROJECT}/instances", "Windowed job list sent the wrong project")
+                entries = "".join(
+                    f"<Instance><Name>window-job-{status}</Name><Status>Terminated</Status>"
+                    "<StartTime>Thu, 10 Dec 2026 10:10:00 GMT</StartTime></Instance>"
+                    for status in JOB_WINDOW_OUTCOMES
+                )
+                self.xml(f"<Instances>{entries}<Marker/></Instances>")
+            elif self.command == "GET" and "taskstatus" in params and path.rsplit("/", 1)[1].startswith("window-job-"):
+                outcome = JOB_WINDOW_OUTCOMES[path.rsplit("/", 1)[1].removeprefix("window-job-")]
+                self.xml(f"<Instance><Tasks><Task Type='SQL'><Name>fixture</Name><Status>{outcome}</Status></Task></Tasks></Instance>")
             elif self.command == "GET" and path.endswith("/instances"):
                 entries = "".join(f"<Instance><Name>{escape(job)}</Name><Status>Terminated</Status></Instance>" for job in submitted)
                 self.xml(f"<Instances>{entries}<Marker/></Instances>")
@@ -351,7 +388,7 @@ def fixtures(root, upstream):
     cert, key = root / "fixture-cert.pem", root / "fixture-key.pem"
     subprocess.run([
         "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-        "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1,DNS:maxcompute.cn-shanghai.aliyuncs.com,DNS:business.aliyuncs.com",
+        "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1,DNS:maxcompute.cn-shanghai.aliyuncs.com,DNS:business.aliyuncs.com,DNS:dataworks.cn-shanghai.aliyuncs.com,DNS:dw-fixture.invalid",
         "-out", str(cert), "-keyout", str(key),
     ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

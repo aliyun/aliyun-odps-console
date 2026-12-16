@@ -169,15 +169,17 @@ class CatalogMixin:
                 if odps is None:
                     self._catalog_rest_cached = None
                 else:
-                    # Check kv_store first for cached endpoint
-                    cached_ep = self._resolved_catalog_endpoint
+                    # A regional request has no project-scoped endpoint cache
+                    # or schema. Reading odps.schema would trigger discovery.
+                    cached_ep = (self._resolved_catalog_endpoint if odps.project
+                                 else normalize_catalog_endpoint(odps.catalog_endpoint))
                     if cached_ep is not None:
                         # Construct RestClient directly with cached endpoint
                         self._catalog_rest_cached = odps._rest_client_cls(
                             odps.account,
                             cached_ep.rstrip("/"),
                             odps.project,
-                            odps.schema,
+                            odps.schema if odps.project else None,
                             app_account=odps.app_account,
                             region_name=odps.region_name,
                             namespace=odps.namespace,

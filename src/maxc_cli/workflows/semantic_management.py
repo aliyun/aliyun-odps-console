@@ -2,8 +2,10 @@
 
 import json
 import re
+from datetime import date
 
 from ..contracts.semantic import (
+    LINEAGE_SECTION,
     SECTIONS,
     SemanticError,
     change_plan,
@@ -13,6 +15,7 @@ from ..contracts.semantic import (
     read_json,
     slot,
     snapshot,
+    validate_lineage,
     writable_object,
     write_json,
 )
@@ -25,6 +28,8 @@ GENERATION_SCOPES = (
 )
 
 
+MUTATION_SECTIONS = (*SECTIONS, LINEAGE_SECTION)
+
 def selected_sections(value, *, choices=SECTIONS):
     if value is None:
         return list(choices)
@@ -32,6 +37,29 @@ def selected_sections(value, *, choices=SECTIONS):
     if not set(parts) <= set(choices) or len(parts) != len(set(parts)):
         raise ValidationError("Supply distinct, supported section names.")
     return parts
+
+
+def lineage_generation_options(selection, scopes, start, end, upstream, downstream):
+    if all(value is None for value in (start, end, upstream, downstream)):
+        return None
+    if selection != "create-new" or "LINEAGE" not in scopes:
+        raise ValidationError("Lineage options require create-new and explicit LINEAGE scope.")
+    depths = [1 if value is None else value for value in (upstream, downstream)]
+    if any(type(value) is not int or not -1 <= value <= 2**63 - 1 for value in depths) or depths == [0, 0]:
+        raise ValidationError("Specify valid lineage depths with at least one direction enabled.")
+    result = dict(zip(("upstreamDepth", "downstreamDepth"), depths))
+    for key, value in (("startDate", start), ("endDateExclusive", end)):
+        if value is None:
+            continue
+        try:
+            if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+                raise ValueError
+            result[key] = date.fromisoformat(value).isoformat()
+        except (TypeError, ValueError):
+            raise ValidationError("Lineage dates must be valid UTC dates in YYYY-MM-DD format.") from None
+    if start and end and start >= end:
+        raise ValidationError("Lineage start date must precede the exclusive end date.")
+    return result
 
 
 def project_sections(content, selection, *, metadata_only):
@@ -57,7 +85,7 @@ class SemanticManager:
     def scan(self, method, name=None, **kwargs):
         return self.backend.semantic_data_scan_request(self.namespace, method, name, **kwargs)
 
-    def read(self, name, *, source="USER_DRAFT", revision=None, include_provenance=False):
+    def read(self, name, *, source="USER_DRAFT", revision=None, include_provenance=False, include_lineage=False):
         identifier(name, name=True)
         if revision:
             if source != "PUBLISHED":
@@ -76,6 +104,10 @@ class SemanticManager:
         result = snapshot(spec, endpoint=self.backend.semantic_endpoint(), namespace=self.namespace, name=name, source=source)
         if revision and result["revisionId"] != revision:
             raise SemanticError("SEMANTIC_INVALID_RESPONSE", "Server returned a different published revision.")
+        if include_lineage:
+            graph = self._lineage_graph(name, source, result["revisionId"])
+            if graph is not None:
+                result["content"][LINEAGE_SECTION] = graph
         if include_provenance:
             version = slot(spec, source)
             provenance = {}
@@ -94,6 +126,64 @@ class SemanticManager:
             if provenance:
                 result["provenance"] = provenance
         return result
+
+    def _lineage_graph(self, name, source, revision):
+        projection = self.request("GET", name, params={"includeLineage": "true"})
+        if not isinstance(projection, dict) or projection.keys() - {"published", "draft"}:
+            raise SemanticError("SEMANTIC_INVALID_RESPONSE", "Catalog did not return the lineage projection.")
+        draft = projection.get("draft", {})
+        if not isinstance(draft, dict) or draft.keys() - {"userDraft", "systemSuggestions"}:
+            raise SemanticError("SEMANTIC_INVALID_RESPONSE", "Catalog returned invalid lineage drafts.")
+        selected = {"PUBLISHED": projection.get("published"), "USER_DRAFT": draft.get("userDraft"),
+                    "SYSTEM_SUGGESTIONS": draft.get("systemSuggestions")}[source]
+        if selected is None:
+            return None
+        if not isinstance(selected, dict) or selected.get("revisionId") != revision or revision is None:
+            raise SemanticError("SEMANTIC_REVISION_CONFLICT", "The selected lineage revision changed.")
+        payload = selected if source == "SYSTEM_SUGGESTIONS" else selected.get("content")
+        graph = payload.get(LINEAGE_SECTION) if isinstance(payload, dict) else None
+        validate_lineage(graph)
+        return graph
+
+    def get_lineage(self, name, options):
+        if any(options.get(key) for key in ("revision", "overview", "metadata_only", "compare_to")) or (
+            options.get("sections") not in (None, LINEAGE_SECTION)
+        ):
+            raise ValidationError("Read lineage from one current source without other sections or comparisons.")
+        source = options.get("source") or "PUBLISHED"
+        selected = self.read(name, source=source, include_lineage=True, include_provenance=True)
+        expected_id, expected_revision = options.get("expected_spec_id"), options.get("expected_revision")
+        revision = selected["revisionId"]
+        if (expected_id is not None and selected["identity"]["specId"] != identifier(expected_id)) or (
+            expected_revision is not None and revision != identifier(expected_revision)
+        ):
+            raise SemanticError("SEMANTIC_REVISION_CONFLICT", "The selected package identity or lineage revision changed.")
+        graph = selected["content"].get(LINEAGE_SECTION)
+        base = {key: selected[key] for key in ("identity", "source", "revisionId", "provenance") if key in selected}
+        if graph is None:
+            return {**base, "hasGraph": False}
+        nodes, edges = graph.get("nodes", []), graph.get("edges", [])
+        base.update(hasGraph=True, nodeCount=len(nodes), edgeCount=len(edges), sha256=digest(graph))
+        node = options.get("lineage_node")
+        offset, size = options.get("lineage_page_offset"), options.get("lineage_page_size")
+        if node is not None:
+            if offset is not None or size is not None or not 0 <= node < len(nodes):
+                raise ValidationError("Use a valid lineage node index without pagination options.")
+            incoming = [edge for edge in edges if edge["to"] == node]
+            outgoing = [edge for edge in edges if edge["from"] == node]
+            indexes = sorted({node, *(edge["from"] for edge in incoming), *(edge["to"] for edge in outgoing)})
+            return {**base, "node": nodes[node], "nodes": [nodes[index] for index in indexes],
+                    "incoming": incoming, "outgoing": outgoing}
+        if offset is None and size is None:
+            return {**base, "lineage": graph}
+        offset, size = (0 if offset is None else offset), (100 if size is None else size)
+        total = len(nodes) + len(edges)
+        if not 0 <= offset <= total or not 1 <= size <= 500 or (offset and expected_revision is None):
+            raise ValidationError("Use a valid page and the previous --expected-revision when continuing.")
+        end = min(offset + size, total)
+        return {**base, "offset": offset, "nextOffset": end if end < total else None,
+                "nodes": nodes[offset:min(end, len(nodes))],
+                "edges": edges[max(0, offset - len(nodes)):max(0, end - len(nodes))]}
 
     @staticmethod
     def confirm(yes):
@@ -309,12 +399,18 @@ class SemanticManager:
         return result
 
     def generate_suggestions(self, name, *, selection="auto", data_scan_name=None,
-                             execution_project=None, generation_scopes=None, expected_spec_id=None, yes=False):
+                             execution_project=None, generation_scopes=None, expected_spec_id=None, yes=False,
+                             lineage_start_date=None, lineage_end_date_exclusive=None,
+                             lineage_upstream_depth=None, lineage_downstream_depth=None):
         if selection not in {"auto", "use-existing", "create-if-missing", "create-new"}:
             raise ValidationError("Unsupported DataScan selection strategy.")
         if expected_spec_id is not None:
             identifier(expected_spec_id)
-        requested_scopes = selected_sections(generation_scopes, choices=GENERATION_SCOPES) if generation_scopes else []
+        requested_scopes = selected_sections(generation_scopes, choices=(*GENERATION_SCOPES, "LINEAGE")) if generation_scopes else []
+        lineage_options = lineage_generation_options(
+            selection, requested_scopes, lineage_start_date, lineage_end_date_exclusive,
+            lineage_upstream_depth, lineage_downstream_depth,
+        )
         if data_scan_name is not None:
             identifier(data_scan_name, name=True)
         if execution_project is not None:
@@ -345,7 +441,8 @@ class SemanticManager:
         if not yes:
             return {"status": "confirmation_required", "specId": spec["specId"], "name": name,
                     "dataScanName": scan_name, "selection": selection,
-                    "executionProject": execution_project, "generationScopes": requested_scopes}
+                    "executionProject": execution_project, "generationScopes": requested_scopes,
+                    **({"lineageOptions": lineage_options} if lineage_options else {})}
         resource = f"namespaces/{self.namespace}/semanticSpecs/{name}"
 
         def verify(scan, *, created):
@@ -374,7 +471,10 @@ class SemanticManager:
             receipt = self.scan("POST", body={
                 "scanName": scan_name, "type": "SEMANTIC_DISCOVERY", "source": {"semanticSpecRef": resource},
                 "execution": {"project": execution_project},
-                "properties": {"autoCommit": True, "generationScopes": requested_scopes or list(GENERATION_SCOPES)},
+                "properties": {
+                    "autoCommit": True, "generationScopes": requested_scopes or list(GENERATION_SCOPES),
+                    **({"lineage": lineage_options} if lineage_options else {}),
+                },
             })
             verify(receipt, created=True)
         else:
@@ -395,6 +495,7 @@ class SemanticManager:
         return {
             "status": "accepted", "action": "created" if created else "triggered", "name": name,
             **evidence, "jobId": evidence.get("jobId"),
+            **({"requestedLineageOptions": lineage_options} if lineage_options else {}),
         }
 
     def suggestions_status(self, *, data_scan_name, job_id=None, cursor=None):
@@ -426,11 +527,14 @@ class SemanticManager:
         if expected_draft_revision is not None:
             identifier(expected_draft_revision)
         identifier(expected_suggestions_revision)
-        chosen = selected_sections(sections)
-        draft = self.read(name)
+        chosen = selected_sections(sections, choices=MUTATION_SECTIONS)
+        include_lineage = LINEAGE_SECTION in chosen
+        draft = self.read(name, include_lineage=include_lineage)
         if expected_spec_id is not None and draft["identity"]["specId"] != expected_spec_id:
             raise SemanticError("SEMANTIC_REVISION_CONFLICT", "The selected package ID has changed.")
-        suggested = self.read(name, source="SYSTEM_SUGGESTIONS")
+        if draft["revisionId"] is None and include_lineage and "dataReferences" not in chosen:
+            raise ValidationError("Select dataReferences with lineage when applying to the first draft.")
+        suggested = self.read(name, source="SYSTEM_SUGGESTIONS", include_lineage=include_lineage)
         if (draft["revisionId"] != expected_draft_revision
                 or suggested["revisionId"] != expected_suggestions_revision
                 or draft["identity"] != suggested["identity"]):
@@ -447,7 +551,7 @@ class SemanticManager:
         response = self.request("POST", name, suffix=":applySystemSuggestions", body=body)
         try:
             revision = slot(response, "USER_DRAFT").get("revisionId")
-            observed = self.read(name)
+            observed = self.read(name, include_lineage=include_lineage)
             if (not revision or response.get("specId") != draft["identity"]["specId"]
                     or sorted(response.get("appliedUpdateMask") or []) != sorted(mask)
                     or observed["revisionId"] != revision or observed["identity"] != draft["identity"]
@@ -476,6 +580,12 @@ class SemanticManager:
             self.warnings.append("The server lists at most the latest 20 published revision summaries; this is not a complete audit log.")
             return self.request("GET", name, suffix="/publishedRevisions")
         if operation == "get":
+            if options.get("lineage") or options.get("sections") == LINEAGE_SECTION or any(
+                options.get(key) is not None for key in (
+                    "lineage_node", "lineage_page_size", "lineage_page_offset", "expected_revision"
+                )
+            ):
+                return self.get_lineage(name, options)
             if options.get("overview"):
                 if any(options.get(key) is not None for key in ("source", "revision", "compare_to")):
                     raise ValidationError("--overview reads the package across sources. Omit --source, --revision and --compare-to.")
@@ -490,7 +600,8 @@ class SemanticManager:
             source = options.get("source") or "USER_DRAFT"
             if source not in SOURCES:
                 raise ValidationError("Unsupported semantic source.")
-            document = self.read(name, source=source, revision=options.get("revision"))
+            document = self.read(name, source=source, revision=options.get("revision"),
+                                 include_lineage=options.get("include_lineage", False))
             receipt = write_json(options["output"], document, overwrite=options.get("overwrite", False))
             return {**receipt, "identity": document["identity"], "source": source, "revisionId": document["revisionId"]}
         if operation == "search-context":
@@ -523,7 +634,8 @@ class SemanticManager:
                 self.confirm(options.get("yes"))
                 if not options.get("plan_digest"):
                     raise ValidationError("Apply requires --plan-digest from a reviewed semantic diff.")
-            current = self.read(name)
+            include_lineage = isinstance(document.get("content"), dict) and LINEAGE_SECTION in document["content"]
+            current = self.read(name, include_lineage=include_lineage)
             plan = change_plan(document, current)
             if any(path in plan["updateMask"] for path in ("description", "tags", "dataScope.dataReferences")):
                 self.warnings.append("Metadata/dataScope has no server-side CAS. This plan checks the latest observation but cannot prevent a concurrent metadata write.")
@@ -540,7 +652,7 @@ class SemanticManager:
             written_revision = None
             try:
                 written_revision = slot(response, "USER_DRAFT").get("revisionId")
-                observed = self.read(name)
+                observed = self.read(name, include_lineage=include_lineage)
                 expected = {**current["content"], **plan["body"].get("draft", {}).get("userDraft", {}).get("content", {})}
                 # A cleared optional section may be omitted by the server.
                 actual = observed["content"]
@@ -560,7 +672,8 @@ class SemanticManager:
             source = options.get("source", "USER_DRAFT")
             if source not in {"USER_DRAFT", "SYSTEM_SUGGESTIONS"}:
                 raise ValidationError("Publish requires an exact USER_DRAFT or SYSTEM_SUGGESTIONS revision.")
-            draft = self.read(name, source=source)
+            include_lineage = options.get("include_lineage", False)
+            draft = self.read(name, source=source, include_lineage=include_lineage)
             if draft["revisionId"] != expected_revision or draft["identity"]["specId"] != expected_id:
                 raise SemanticError("SEMANTIC_REVISION_CONFLICT", "Publish target changed since review.")
             if not draft["content"].get("dataReferences") or not isinstance(draft["content"].get("semanticModel"), dict):
@@ -572,7 +685,8 @@ class SemanticManager:
                 published_revision = slot(response, "PUBLISHED").get("revisionId")
                 if not published_revision or response.get("specId") != expected_id:
                     raise ValueError("missing receipt")
-                published = self.read(name, source="PUBLISHED", revision=published_revision)
+                published = self.read(name, source="PUBLISHED", revision=published_revision,
+                                      include_lineage=include_lineage)
                 if published["identity"] != draft["identity"] or published["content"] != draft["content"]:
                     raise ValueError("content mismatch")
                 if slot(response, "PUBLISHED").get("sourceRevisionId") != expected_revision:

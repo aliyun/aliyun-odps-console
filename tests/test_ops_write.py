@@ -224,7 +224,7 @@ def test_rejects_quota_plan_for_different_parent_before_dispatch(pop):
 
 def test_schedule_checks_exact_owner_via_existing_pop_before_write(pop):
     backend = SimpleNamespace(region="cn-shanghai")
-    with pytest.raises(ValidationError, match="outside the Ops Agent scope"):
+    with pytest.raises(ValidationError, match="Select a MaxAgent schedule managed by this command"):
         run_ops_write(backend, "schedule.update", {"task_id": "other-task", "status": "disable"})
     assert [action for action, _, _ in pop] == ["GetTimeTask"]
     run_ops_write(backend, "schedule.update", {"task_id": "ops-task", "status": "disable"})

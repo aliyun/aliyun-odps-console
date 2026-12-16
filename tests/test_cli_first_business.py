@@ -44,7 +44,7 @@ def catalog_backend(tmp_path, responses, principal="123456:member"):
 
 @pytest.mark.parametrize("pre_prefix", ("maxcompute-pre", "maxcompute-vpc-pre"))
 @pytest.mark.parametrize("endpoint_env", ("MAXCOMPUTE_OPENAPI_ENDPOINT", "MAXC_OPS_MAXCOMPUTE_ENDPOINT"))
-def test_ops_uses_the_explicit_regional_pre_pop_host(monkeypatch, pre_prefix, endpoint_env):
+def test_ops_uses_the_explicit_pop_host(monkeypatch, pre_prefix, endpoint_env):
     backend = SimpleNamespace(
         settings={"region_name": "cn-shanghai"},
         client=SimpleNamespace(account=SimpleNamespace(access_id="fixture", secret_access_key="fixture")),
@@ -61,9 +61,9 @@ def test_ops_uses_the_explicit_regional_pre_pop_host(monkeypatch, pre_prefix, en
     assert api.read("GetJobCount", "/api/v1/jobs/count")["data"] == {"count": 1}
     assert sdk.call_args.args[0].endpoint == f"{pre_prefix}.cn-shanghai.aliyuncs.com"
     monkeypatch.setenv(endpoint_env, f"{pre_prefix}.cn-hangzhou.aliyuncs.com")
-    with pytest.raises(ValidationError):
-        api.read("GetJobCount", "/api/v1/jobs/count")
-    assert sdk.call_count == 1
+    assert api.read("GetJobCount", "/api/v1/jobs/count")["data"] == {"count": 1}
+    assert sdk.call_args.args[0].endpoint == f"{pre_prefix}.cn-hangzhou.aliyuncs.com"
+    assert sdk.call_count == 2
 
 
 @pytest.mark.parametrize("supports_links", [True, False])
@@ -401,7 +401,7 @@ def test_ops_schedule_changes_use_the_exact_account_task_and_mutation_route(monk
     )
     api._request.reset_mock()
     api.read.return_value["data"]["agentType"] = "MaxAgent-Data"
-    with pytest.raises(ValidationError, match="outside"):
+    with pytest.raises(ValidationError, match="Select a MaxAgent schedule managed by this command"):
         run_ops_write(None, "schedule.delete", {"task_id": "fixture-task", "confirm_task_id": "fixture-task"})
     api._request.assert_not_called()
 
@@ -1242,27 +1242,31 @@ def test_metering_instances_can_verify_an_exact_job():
         read_metering(api, {**request, "section": "records"})
 
 
-@pytest.mark.parametrize(("action", "message", "expected_error", "period"), [
-    ("ListJobMetric", "recent 1 hours data is not ready.", FeatureUnavailableError, 1),
-    ("ListJobMetric", "recent 24 hours data is not ready.", FeatureUnavailableError, 24),
-    ("GetJobInfo", "recent 1 hours data is not ready.", BackendConnectionError, None),
-    ("QueryQuotaMetric", "cannot find quota, nickname: fixture", FeatureUnavailableError, None),
-    ("QueryQuotaMetric", "invalid metric interval", BackendConnectionError, None),
+@pytest.mark.parametrize(("action", "message", "expected_error", "period", "code"), [
+    ("ListJobMetric", "recent 1 hours data is not ready.", FeatureUnavailableError, 1, "ILLEGAL_ARGUMENT"),
+    ("ListJobMetric", "recent 24 hours data is not ready.", FeatureUnavailableError, 24, "ILLEGAL_ARGUMENT"),
+    ("GetJobInfo", "recent 1 hours data is not ready.", BackendConnectionError, None, "ILLEGAL_ARGUMENT"),
+    ("QueryQuotaMetric", "cannot find quota, nickname: fixture", FeatureUnavailableError, None, "ILLEGAL_ARGUMENT"),
+    ("QueryQuotaMetric", "invalid metric interval", BackendConnectionError, None, "ILLEGAL_ARGUMENT"),
+    ("ListQuotasPlans", "schema", ValidationError, None, "QUOTA_PLAN_SCHEMA_INVALID"),
+    ("GetQuota", "nickname", ValidationError, None, "QUOTA_UNKNOWN_NICKNAME"),
+    ("GetQuotaSchedule", "invalid schedule", ValidationError, None, "ILLEGAL_REQUEST"),
+    ("GetJobInfo", "invalid request", BackendConnectionError, None, "ILLEGAL_REQUEST"),
 ])
-def test_ops_source_availability_keeps_its_error_context(monkeypatch, action, message, expected_error, period):
+def test_ops_source_availability_keeps_its_error_context(monkeypatch, action, message, expected_error, period, code):
     backend = SimpleNamespace(
         settings={"region_name": "cn-shanghai"},
         client=SimpleNamespace(account=SimpleNamespace(access_id="fixture", secret_access_key="fixture")),
     )
     failure = RuntimeError(message)
-    failure.status_code, failure.code, failure.message = 400, "ILLEGAL_ARGUMENT", message
+    failure.status_code, failure.code, failure.message = 400, code, message
     failure.data = {"RequestId": "fixture-id"}
     sdk = Mock()
     sdk.return_value.call_api.side_effect = failure
     monkeypatch.setattr("alibabacloud_tea_openapi.client.Client", sdk)
     with pytest.raises(expected_error) as error:
         OperationSources(backend).read(action, "/api/v1/observations")
-    context = {"action": action, "sourceCode": "ILLEGAL_ARGUMENT", "httpStatus": 400, "requestId": "fixture-id"}
+    context = {"action": action, "sourceCode": code, "httpStatus": 400, "requestId": "fixture-id"}
     if period:
         context["aggregationPeriodHours"] = period
     assert error.value.context == context
@@ -1281,10 +1285,13 @@ def test_rejected_ops_response_preserves_the_source_receipt(monkeypatch, body, e
     sdk = Mock()
     sdk.return_value.call_api.return_value = {"body": body, "headers": {"X-Acs-Request-Id": "header-id"}}
     monkeypatch.setattr("alibabacloud_tea_openapi.client.Client", sdk)
+    monkeypatch.delenv("MAXCOMPUTE_OPENAPI_ENDPOINT", raising=False)
+    monkeypatch.delenv("MAXC_OPS_MAXCOMPUTE_ENDPOINT", raising=False)
     with pytest.raises(BackendConnectionError) as error:
         OperationSources(backend).read("GetTaskType", "/api/v1/inner/logview/taskType")
     assert error.value.context == {
         "action": "GetTaskType", "requestId": expected_id, "provider": "maxcompute", "region": "cn-shanghai",
+        "host": "maxcompute.cn-shanghai.aliyuncs.com",
         **({"sourceCode": code} if code else {}),
     }
 
@@ -1422,6 +1429,12 @@ def test_source_details_bind_routes_and_continue_only_the_same_read():
         read_details(api, "audit_details_get", {**role_object, "objectType": "unsupported"})
     read_details(api, "quota_details_get", {"section": "routing-rules", "quotaPath": "parent#child"})
     assert api.read.call_args.kwargs["query"]["quotaPath"] == "parent#child"
+    nickname = "默认后付费Quota_p#默认后付费Quota"
+    read_details(api, "quota_details_get", {"section": "routing-rules", "quotaPath": nickname})
+    assert api.read.call_args.kwargs["query"]["quotaPath"] == nickname
+    for bad in ("#child", "parent#", "parent#child#extra", "parent#../child", "parent#%23", "parent#.."):
+        with pytest.raises(ValidationError):
+            read_details(api, "quota_details_get", {"section": "routing-rules", "quotaPath": bad})
     read_details(api, "mv_details_get", {"section": "auto-views", "project": "bird",
                                         "from": "2026-11-24", "to": "20261125"})
     assert api.read.call_args.kwargs["query"]["from"] == "20261124"
@@ -1532,12 +1545,13 @@ def test_hgraph_plan_runs_without_cloud_or_config(tmp_path, monkeypatch):
     assert "demo_hgraph" in json.dumps(data["sql_draft"])
 
 
-def test_job_list_validates_source_status_and_type_filters_and_binds_the_cursor():
+def test_quota_job_list_validates_source_status_and_type_filters_and_binds_the_cursor():
     job = {"instanceId": "job-1", "project": "bird", "region": "cn-shanghai", "status": "running",
-           "jobType": "SQL", "submittedAtTime": JOB_TIMESTAMP}
+           "jobType": "SQL", "submittedAtTime": JOB_TIMESTAMP, "quotaNickname": "fixture"}
     page = {"pageNumber": 1, "pageSize": 1, "totalCount": 2, "jobInfoList": [job]}
     api = SimpleNamespace(region="cn-shanghai", maxcompute=Mock(return_value=(page, {"action": "ListJobInfos"})))
-    args = {"project": "bird", "window": JOB_WINDOW, "filters": {"status": "running", "jobType": "SQL"},
+    args = {"project": "bird", "quota": {"name": "fixture"}, "window": JOB_WINDOW,
+            "filters": {"status": "running", "jobType": "SQL"},
             "page": {"limit": 1}}
     backend = OperationWorkflows()
     result = backend._ops_jobs(api, "job_runs_list", args)
@@ -1558,8 +1572,6 @@ def test_job_list_validates_source_status_and_type_filters_and_binds_the_cursor(
     (["job", "count"], {"scope": "principal", "window": JOB_WINDOW}, "GetJobCount", {"data": 3}),
     (["permission", "audit", "project"], {"projects": ["bird"], "dimensions": ["trusted"]},
      "GetTrustedProjects", {"data": []}),
-    (["job", "list"], {"project": "bird", "window": JOB_WINDOW, "filters": {"jobType": "SQL"}, "page": {"limit": 2}},
-     "ListJobInfos", {"data": {"pageNumber": 1, "pageSize": 2, "totalCount": 0, "jobInfoList": []}}),
 ])
 def test_scoped_ops_commands_do_not_require_a_default_project(tmp_path, monkeypatch, argv, request_json, action, source_result):
     for variable in ODPS_ENV_ALIASES["project"]:
@@ -1583,6 +1595,41 @@ def test_scoped_ops_commands_do_not_require_a_default_project(tmp_path, monkeypa
     data_output = StringIO()
     assert run(["--config", str(config), "catalog", "table", "list", "--json"], cwd=tmp_path, stdout=data_output) != 0
     assert json.loads(data_output.getvalue())["error"]["context"]["missing_fields"] == ["project"]
+
+
+@pytest.mark.parametrize("use_anchor", [False, True])
+def test_job_list_warns_when_quota_or_anchor_uses_the_observation_index(tmp_path, monkeypatch, use_anchor):
+    for variable in ODPS_ENV_ALIASES["project"]:
+        monkeypatch.delenv(variable, raising=False)
+    config = tmp_path / "maxc.json"
+    config.write_text(json.dumps({
+        "default_region": "cn-shanghai",
+        "state_dir": str(tmp_path / "state"),
+        "auth": {"provider": "access_key", "access_id": "test-id", "secret_access_key": "test-key",
+                 "endpoint": "https://service.cn-shanghai.maxcompute.aliyun.com/api"},
+    }))
+    reply = {"data": {"pageNumber": 1, "pageSize": 50, "totalCount": 0, "jobInfoList": []}}
+    native = Mock(side_effect=AssertionError("Do not read FE for an observation-only scope"))
+    monkeypatch.setattr("maxc_cli.bootstrap.OdpsBackend.list_job_runs", native)
+    request = {"window": JOB_WINDOW}
+    if use_anchor:
+        target = {"project": "bird", "instanceId": "job-1"}
+        request["anchor"] = target
+        remote = Mock(side_effect=[{"data": {**target, "region": "cn-shanghai", "signature": "fixture"}}, reply])
+        expected_actions = ["GetJobInfo", "ListJobInfos"]
+    else:
+        request["quota"] = {"name": "fixture"}
+        remote = Mock(return_value=reply)
+        expected_actions = ["ListJobInfos"]
+    monkeypatch.setattr(OperationSources, "read", remote)
+    monkeypatch.setattr("sys.stdin", StringIO(json.dumps(request)))
+    output = StringIO()
+    assert run(["--config", str(config), "job", "list", "--stdin", "--json"], cwd=tmp_path, stdout=output) == 0
+    result = json.loads(output.getvalue())
+    assert result["data"]["provenance"]["action"] == "ListJobInfos"
+    assert "observation index" in result["agent_hints"]["warnings"][0]
+    assert [call.args[0] for call in remote.call_args_list] == expected_actions
+    native.assert_not_called()
 
 
 def test_project_inventory_does_not_require_a_default_project(tmp_path, monkeypatch):
@@ -2592,13 +2639,15 @@ def test_offline_knowledge_commands_are_not_accepted(args):
     assert result.value.code == 2
 
 
-def test_dataworks_lineage_is_outside_the_current_cli_catalog():
+def test_dataworks_lineage_is_only_exposed_through_the_catalog():
     parser = build_parser()
-    assert "meta.lineage" not in {row["command"] for row in _command_manifest(parser)["commands"]}
+    commands = {row["command"] for row in _command_manifest(parser)["commands"]}
+    assert "meta.lineage" not in commands
+    assert {"catalog.table.lineage", "catalog.table.outputs"} <= commands
     with pytest.raises(SystemExit) as error:
         parser.parse_args(["meta", "lineage", "--stdin", "--json"])
     assert error.value.code == 2
-    with pytest.raises(ValidationError, match="Unknown read-only Ops operation"):
+    with pytest.raises(ValidationError, match="Unknown read-only operation"):
         OperationWorkflows().read_ops("dataflow_evidence_get", {})
 
 

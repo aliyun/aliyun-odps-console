@@ -12,8 +12,10 @@ from datetime import datetime, timezone
 
 import pytest
 from odps.errors import ODPSError
+from odps.rest import RestClient
 
 from maxc_cli.backends.fe.meta import MetaMixin
+from maxc_cli.backends.fe.request import TableDataRestClient
 from maxc_cli.config import TableColumn, TableDefinition
 
 
@@ -61,6 +63,30 @@ def test_table_head_swallows_odps_error():
 def test_table_head_propagates_python_bug():
     with pytest.raises(TypeError, match="real python bug"):
         _stub()._table_head(_HeadPythonBugTable(), limit=2)
+
+
+@pytest.mark.parametrize(
+    ("action", "params", "expected"),
+    [
+        ("data", {"linenum": 2, "schema_name": "analytics"}, {"linenum": 2, "curr_schema": "analytics"}),
+        ("data", {"linenum": 2, "curr_schema": "analytics"}, {"linenum": 2, "curr_schema": "analytics"}),
+        ("data", {"linenum": 2}, {"linenum": 2}),
+        ("data", {"schema_name": "analytics"}, {"schema_name": "analytics"}),
+        ("partitions", {"linenum": 2, "schema_name": "analytics"}, {"linenum": 2, "schema_name": "analytics"}),
+    ],
+)
+def test_table_data_rest_client_rewrites_only_legacy_sampling(monkeypatch, action, params, expected):
+    def forward(_client, url, *, stream, **kwargs):
+        assert url == "https://example.invalid/table"
+        assert stream is True
+        assert kwargs == {"action": action, "params": expected, "timeout": 3}
+        return "response"
+
+    monkeypatch.setattr(RestClient, "get", forward)
+    client = TableDataRestClient.__new__(TableDataRestClient)
+    original_params = params.copy()
+    assert client.get("https://example.invalid/table", stream=True, action=action, params=params, timeout=3) == "response"
+    assert params == original_params
 
 
 def test_list_partitions_swallows_odps_error():

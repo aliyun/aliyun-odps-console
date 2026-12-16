@@ -101,7 +101,7 @@ def translate_odps_error(exc: Exception, context: str = "") -> MaxCError:
         if context in {"job", "get_instance", "instance"} or "instance" in message.lower():
             suggestion = "Verify the job ID with `maxc job list`. Job history may have aged out of the server window."
         elif context in {"list_functions", "describe_function"}:
-            suggestion = "Verify the registered alias and exact project/schema with `maxc meta list-functions --json`."
+            suggestion = "Verify the registered alias and exact project/schema with `maxc catalog function list --json`."
         else:
             suggestion = "Run `maxc catalog table list` or `maxc catalog table search` to verify the object exists."
         err = NotFoundError(

@@ -2,14 +2,48 @@
 
 import json
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 from xml.etree import ElementTree
 
 from ...auth.settings import build_odps_identity_payload, odps_identity_source
-from ...exceptions import ValidationError
+from ...exceptions import BackendConnectionError, PermissionDeniedError, ValidationError
 from ...sql.statements import quote_table_name
 from .errors import translate_odps_error
+
+if TYPE_CHECKING:
+    from ...auth.providers import ResolvedAuthConnection
+
+
+def verify_regional_sts_identity(auth: "ResolvedAuthConnection") -> None:
+    """Verify the active STS credential with a single regional FE request."""
+    import requests
+    from odps import options
+
+    from ..enterprise_tls import configure_enterprise_tls_env
+    from ..request_context import outbound_http_user_agent
+
+    configure_enterprise_tls_env()
+    endpoint = auth.endpoint.rstrip("/")
+    user_agent = outbound_http_user_agent()
+    try:
+        request = requests.Request(
+            "GET", f"{endpoint}/projects", params={"maxitems": 1},
+            headers={"User-Agent": user_agent, "x-odps-user-agent": user_agent},
+        ).prepare()
+        region = auth.region_name if options.enable_v4_sign else None
+        auth.account.sign_request(request, endpoint, region_name=region)
+        # Keep the STS header on the configured endpoint and discard the project list.
+        with requests.Session() as session:
+            transport = session.merge_environment_settings(request.url, {}, True, options.verify_ssl, None)
+            with session.send(request, timeout=10, allow_redirects=False, **transport) as response:
+                status = response.status_code
+    except Exception as exc:
+        raise translate_odps_error(exc, "whoami") from exc
+    if status in {401, 403}:
+        raise PermissionDeniedError("Regional MaxCompute identity check was denied.")
+    if status != 200:
+        raise BackendConnectionError("Regional MaxCompute identity check did not return HTTP 200.")
 
 
 def semantic_account_identity(result):
@@ -81,7 +115,6 @@ class AuthMixin:
         payload, warnings = build_odps_identity_payload(
             client=self.client,
             settings=self.settings,
-            allowed_operations=self.config.allowed_operations,
             identity_source=odps_identity_source(self.setting_sources),
             auth_type=getattr(self.resolved_auth, "auth_type", "access_key"),
             token_expires_at=getattr(self.resolved_auth, "token_expires_at", None),

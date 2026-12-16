@@ -91,7 +91,7 @@ def test_every_live_command_has_a_safe_discovery_sample():
 def test_every_public_manifest_argument_has_nonempty_help():
     manifest = _command_manifest(build_parser())
 
-    assert len(manifest["commands"]) == 223
+    assert len(manifest["commands"]) == 236
     missing = [
         (command["command"], argument["name"])
         for command in manifest["commands"]

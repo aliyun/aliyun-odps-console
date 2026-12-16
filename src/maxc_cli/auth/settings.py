@@ -57,13 +57,11 @@ def load_odps_env() -> dict[str, str | None]:
 def validate_login_settings(
     *,
     settings: dict[str, str | None],
-    allowed_operations: list[str],
 ) -> tuple[dict[str, Any], list[str]]:
     """Validate login settings by attempting to create an ODPS client.
 
     Args:
         settings: ODPS connection settings (access_id, secret_access_key, project, endpoint, etc.)
-        allowed_operations: List of allowed operations for this connection
 
     Returns:
         Tuple of (identity_payload, warnings)
@@ -114,7 +112,6 @@ def validate_login_settings(
     return build_odps_identity_payload(
         client=client,
         settings=settings,
-        allowed_operations=allowed_operations,
         identity_source="config_file",
         auth_type=auth_type,
         token_expires_at=settings.get("token_expires_at"),
@@ -292,7 +289,6 @@ def build_odps_identity_payload(
     *,
     client: Any | None,
     settings: dict[str, str | None],
-    allowed_operations: list[str],
     identity_source: str,
     auth_type: str = "access_key",
     token_expires_at: str | None = None,
@@ -333,7 +329,6 @@ def build_odps_identity_payload(
         "region": settings.get("region_name"),
         "endpoint": settings.get("endpoint"),
         "project_owner": owner_display_name,
-        "allowed_operations": allowed_operations,
     }
     if token_expires_at:
         payload["token_expires_at"] = token_expires_at

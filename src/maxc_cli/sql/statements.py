@@ -736,13 +736,16 @@ def sql_has_limit(sql: str) -> bool:
     return bool(_LIMIT_RE.search(normalize_sql(sql)))
 
 
+_TABLE_PART_RE = re.compile(r"[A-Za-z0-9_]\w*")
+
+
 def quote_table_name(table_name: str) -> str:
-    if not re.fullmatch(r"[A-Za-z_][\w]*(\.[A-Za-z_][\w]*)*", table_name):
+    parts = table_name.split(".")
+    if any(not _TABLE_PART_RE.fullmatch(part) or part.isdigit() for part in parts):
         raise ValidationError(
             f"Invalid table name: {table_name}",
             suggestion="Use a plain table name or `project.table` form instead of passing a SQL fragment.",
         )
-    parts = table_name.split(".")
     if len(parts) > 3:
         raise ValidationError(
             f"Invalid table name: {table_name}",

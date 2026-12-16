@@ -87,6 +87,36 @@ aliyun maxc catalog function describe <alias> --project <project> --json
 按作者文档确定调用契约后，复用现有 SQL 成本、执行和作业命令引用函数。
 具体流程见 [已注册函数](src/maxc_cli/skills/references/registered-functions.md)。
 
+## DataWorks 血缘、调度与质量查询（试用）
+
+查询依赖关系和 DataWorks 记录的历史产出需要对应的 OpenAPI 与资源读取权限。普通表描述、分区和新鲜度命令不会附带查询 DataWorks。
+
+```bash
+aliyun maxc catalog table lineage events --project my_proj --direction up --json
+aliyun maxc catalog column lineage --column-guid odps.my_proj.events.id --direction up --json
+aliyun maxc catalog table outputs --table-guid odps.my_proj.events --start-date 2026-12-14 --end-date 2026-12-15 --json
+```
+
+- 上游用 `up`，下游用 `down`。两层表可用表名加项目，三层表需从 DataWorks 获取准确的 `--table-guid`。GUID 与表名、项目参数互斥。
+- 一次读取一页，默认 10 条，最多 100 条。将 `data.pagination.next_cursor` 原样传给 `--cursor`，保持其他条件不变。检查 `has_more` 和告警。历史产出最多翻到第 30 页，可缩小日期范围或用 `--task-id` 筛选。
+- `dw_task_instance_id` 标识 DataWorks 调度实例。历史产出记录不能单独证明目标分区完整，也不能用于枚举所有已配置的产出任务。
+- 公共云使用当前地域的 DataWorks 端点，血缘、产出和工作空间详情用 2020-05-18，空间列表、任务、实例和质量用 2024-05-18。弹内使用 2020-09-18，仅在显式配置 `MAXCOMPUTE_DATAWORKS_ENDPOINT` 后调用，值为获准的主机名和可选端口。失败时不跨环境重试。
+
+公共云查询租户工作空间需要明确给出 `dataworks workspace list --tenant`。弹内按成员查询用 `dataworks workspace list --member-id <工号>`，保留 WB 前缀和前导零。两种范围不能互相替代。下面的数字均为示例，按上一步返回的实际 ID 替换。
+
+```bash
+aliyun maxc dataworks workspace get --workspace-id 17 --json
+aliyun maxc dataworks task list --workspace-id 17 --env Prod --name events --json
+aliyun maxc dataworks instance list --workspace-id 17 --env Prod --task-id 42 --biz-date 2026-12-15 --status Failure --json
+aliyun maxc dataworks instance get --instance-id 1001 --json
+aliyun maxc dataworks instance dependencies --instance-id 1001 --direction up --json
+aliyun maxc dataworks quality scans --workspace-id 17 --json
+aliyun maxc dataworks quality runs --workspace-id 17 --scan-id 5 --json
+aliyun maxc dataworks quality get --run-id 75 --json
+```
+
+`--biz-date` 接受北京时间零点对应的日期，其他时区可传入已确认的业务日零点毫秒时间戳。已知产出实例可直接用 `instance get`。质量扫描 ID 与运行 ID 分开使用，核对运行状态与规则状态。查询不会启动扫描、补数据或返回任务代码、日志和质量样本。详见[授权](src/maxc_cli/skills/references/dataworks-access.md)和[排查指引](src/maxc_cli/skills/references/dataworks.md)。
+
 ## 时区
 
 设置 `TIMEZONE`（例如 `Asia/Shanghai`）为 MaxC 提供 IANA 时区。
@@ -241,6 +271,26 @@ telemetry:
 ```
 
 `aliyun maxc` 同时遵守阿里云 CLI 的遥测开关。后台行为与日报导出见[命令用量遥测](docs/command-telemetry.md)。
+
+### 弹内模式
+
+只连弹内 FE 和 Tunnel 时，在配置文件中设置：
+
+```yaml
+mode: internal
+```
+
+该模式会隐藏依赖未配置的 OpenAPI、DataWorks、BSS、MCP 或 Catalog 语义服务的命令。DataWorks 查询另按上文选择版本和端点。隐藏不阻止执行，按名字调用仍然运行并返回真实的来源错误。模式只从配置读取，没有命令行开关或环境变量。
+
+用 NCS 登录（`auth login-external` 的 `--process-command` 含 `ncs`，或旧的 `provider: ncs` 配置）时自动进入弹内模式，不需要额外写 `mode`。配置里显式写了 `mode` 时以显式值为准。
+
+通过 `MAXCOMPUTE_OPENAPI_ENDPOINT` 配置 MaxCompute OpenAPI Endpoint，通过 `MAXCOMPUTE_BSS_ENDPOINT` 配置 BSS OpenAPI Endpoint。MCP 端点可在配置文件中设置，也可通过 `MAXC_MCP_ENDPOINT` 覆盖。设置端点后，对应服务的命令会重新出现在帮助里。Catalog 语义服务在弹内模式下始终隐藏。只要一个后端可达，命令就会保留。
+
+弹内模式下，签名 OpenAPI 请求省略地域参数。连接未配置地域时，调用 MaxCompute OpenAPI 需要通过 `MAXCOMPUTE_OPENAPI_ENDPOINT` 指定主机名和可选端口。公共云模式仍要求 `auth.region_name` 或 `default_region`。
+
+已有部署可继续使用 `MAXC_OPS_MAXCOMPUTE_ENDPOINT` 和 `MAXC_OPS_BSS_ENDPOINT`。同时设置新旧变量时，`MAXCOMPUTE_OPENAPI_ENDPOINT` 和 `MAXCOMPUTE_BSS_ENDPOINT` 优先。
+
+`agent manifest --json` 在弹内模式下给出权威清单：顶层 `availability` 含 `mode`、`endpoint_overrides`、`hidden_commands`，每个命令条目含 `availability.planes`、`availability.reachable` 和 `availability.listed_in_help`。公共云模式的 manifest 只多一个 `"availability": {"mode": "public"}`。
 
 ### safety 块
 

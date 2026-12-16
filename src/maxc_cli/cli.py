@@ -13,11 +13,13 @@ from io import StringIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
 
+from .availability import apply_help_visibility, peek_availability
 from .commands import (
     agent,
     auth,
     billing,
     data,
+    dataworks,
     job,
     knowledge,
     mcp,
@@ -204,6 +206,7 @@ def build_parser(*, legacy_query: bool = False) -> argparse.ArgumentParser:
     mcp.register(subparsers)
     session.register(subparsers)
     data.register(subparsers)
+    dataworks.register(subparsers)
     auth.register(subparsers)
     agent.register(subparsers, parser)
     semantic.register(subparsers)
@@ -535,6 +538,7 @@ def _run(
     globals_argv, command_argv = _split_global_flags(original_argv)
     command_argv, legacy_command = expand_legacy_invocation(command_argv)
     parser = build_parser(legacy_query=legacy_command == "query")
+    apply_help_visibility(parser, peek_availability(original_argv, cwd=cwd))
     argv_list = globals_argv + command_argv
     preparse_format = _argv_requested_output_format(argv_list)
     if preparse_format in {"json", "csv", "ndjson"}:
@@ -744,7 +748,7 @@ def _run(
             app_kwargs["project_override"] = args.project
         if (
             args.handler in (_handle_ops, _handle_ops_write, meta._handle_tenant_settings)
-            or command_name == "meta.list-projects"
+            or command_name in {"meta.list-projects", "knowledge.ask", "knowledge.search"}
             or command_name.startswith("quota.analysis.")
             or command_name == "meta.describe" and (args.stdin or args.file)
             or command_name == "job.list" and (args.stdin or args.file or _job_list_source_flags(args))

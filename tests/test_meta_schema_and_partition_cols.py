@@ -680,3 +680,15 @@ def test_meta_describe_overwrites_partition_columns_from_live_api(tmp_path) -> N
         "cache-only inference probably won out over the live result"
     )
     assert by_name["ds"]["comment"] == "date partition"
+
+
+def test_list_stub_does_not_claim_no_partitions(monkeypatch):
+    app = _make_app(_SchemaRecordingBackend())
+    result = app.meta_list_tables(schema="default").to_dict()
+    assert result["metadata"]["metadata_complete"] is False
+    assert result["data"]["tables"][0]["partition_columns"] == []
+    assert any("catalog table describe" in hint for hint in result["agent_hints"]["insights"])
+    monkeypatch.setattr(app.cache, "get_all_cached_tables",
+                        lambda *a, **kw: [{"table_name": "t1", "partitions": ["ds"]}])
+    cached = app.meta_list_tables(schema="default").to_dict()
+    assert cached["data"]["tables"][0]["partition_columns"] == ["ds"]

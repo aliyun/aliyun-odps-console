@@ -17,6 +17,7 @@ from .state.audit import AuditLogger
 from .state.cache import LocalCache
 from .state.jobs import JobStore
 from .workflows import authentication as authentication_workflow
+from .workflows import dataworks as dataworks_workflow
 from .workflows import discovery as discovery_workflow
 from .workflows import job_context as job_context_workflow
 from .workflows import jobs as jobs_workflow
@@ -207,6 +208,9 @@ class MaxCApp:
     _normalize_table_matches = metadata_workflow._normalize_table_matches
     meta_partition = metadata_workflow.meta_partition
     meta_latest_partition = metadata_workflow.meta_latest_partition
+    dataworks_read = dataworks_workflow.dataworks_read
+    table_lineage = dataworks_workflow.table_lineage
+    table_outputs = dataworks_workflow.table_outputs
     meta_freshness = metadata_workflow.meta_freshness
     meta_freshness_batch = metadata_workflow.meta_freshness_batch
     meta_partitions = metadata_workflow.meta_partitions
