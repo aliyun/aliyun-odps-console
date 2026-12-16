@@ -24,10 +24,11 @@ pytestmark = pytest.mark.unit
 
 
 def run_cli(tmp_path, *args):
-    env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"],
+    env = {"HOME": str(tmp_path), "USERPROFILE": str(tmp_path),
+           "PATH": os.environ["PATH"], "PYTHONIOENCODING": "utf-8",
            "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")}
     result = subprocess.run([sys.executable, "-m", "maxc_cli", *args], cwd=tmp_path, env=env,
-                            capture_output=True, text=True, timeout=20)
+                            capture_output=True, encoding="utf-8", timeout=20)
     assert result.returncode == 0, (result.stdout, result.stderr)
     assert not result.stderr
     return result.stdout
