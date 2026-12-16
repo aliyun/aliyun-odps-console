@@ -23,13 +23,13 @@ For table properties, `last_metadata_modified_at` is the source timestamp for th
 
 For freshness select `freshness` or `latest_partition`. Table modification time, latest observed partition and business data freshness provide separate evidence.
 
-## Ops reads
+## Resource queries
 
 Send structured requests using `--stdin --json` or `--file request.json --json`. Carry the original time window, region and filter into subsequent calls.
 
 | Resource | Commands | Input |
 | --- | --- | --- |
-| Job runs, history and existing rules | `job list`, `job evidence` | A project or Quota plus window. Filter runs on the source with `--status running` or `--job-type SQL`. For history supply `anchor:{project,instanceId}`. For evidence supply `target:{project,instanceId}` and select `sections:["context"]` or `sections:["rules"]`. |
+| Job runs, history and existing rules | `job list`, `job evidence` | For a project and window, `job list` reads ODPS FE instances by native `instance.start_time`. Use `--status running`, `--job-type SQL` or exact instance IDs as needed. Totals count instances visible to FE in that window. Preserve the returned cursor and scope, and keep retention coverage distinct from a zero result. Quota and `anchor:{project,instanceId}` use the observation index and warn about its coverage. For evidence, supply `target:{project,instanceId}` with `sections:["context"]` or `sections:["rules"]`. |
 | Attribute a materialized view rebuild to its original job | `job evidence --stdin --json` | Supply `target:{project,instanceId}`, `sections:["mv-refresh"]`, and `view:{schema,name}`. The original whole-view `REBUILD` must name the project, Schema, and view, or use a two-part name with recorded Schema namespace settings. Use `refreshStatus` for the named view and `instance.status` for the original job. |
 | Count bounded worker log response bytes without showing content | `job worker log <job> --first-worker --log-type stderr --size 128 --summary --json` | Select the first usable log ID on the named instance or pass an explicit verified log ID in place of `--first-worker`. The count covers only the bounded response body. The source request ID is reported when available. |
 | Job counts, rankings and resource snapshots | `job count`, `job top`, `job snapshot` | Count uses `scope:"principal"` and a window. It reports the source statuses `terminated`, `failed`, and `cancelled` by default. Top takes a project, Quota or principal scope, a window, and `metric` of `cpu`, `memory`, `input_bytes` or `duration`. Snapshot requires a project or a compute Quota and a window. Set `status:"running"` for running samples. The source only reads the three minutes before the requested end. Keep its `sourceWindow` and compare request and usage at each returned `snapshotTime`. |
@@ -88,4 +88,22 @@ Use `tenant get --stdin --json` with an empty JSON object for the tenant identif
 
 Use `optimize auto-cluster list --stdin --json` with a `project` and optional `table`, `timeBasis` (`fixed_window` or `since_created`), `sortField`, `order` (`asc` or `desc`) and `page`. Keep the original filters when following the cursor.
 
-Use `MAXCOMPUTE_OPENAPI_ENDPOINT` to override the MaxCompute OpenAPI host with an allowed hostname for the current connection region, without a scheme or path. This does not change the FE endpoint. OpenAPI calls use the current connection identity and still require source-side authorization. `billing instance get` or `billing settlement get` uses the deployment's `MAXC_BSS_PIP_CODE`. When a source is unavailable or the evidence is incomplete, report the exact missing result and retain the evidence already returned.
+Set the MaxCompute OpenAPI endpoint with `MAXCOMPUTE_OPENAPI_ENDPOINT`. Supply only the deployment hostname and optional port. The FE endpoint is configured separately. OpenAPI calls use the current connection identity and require authorization. Set the BSS OpenAPI endpoint with `MAXCOMPUTE_BSS_ENDPOINT` and the MCP endpoint with `MAXC_MCP_ENDPOINT` using an `https://` URL. `billing instance get` or `billing settlement get` uses the deployment's `MAXC_BSS_PIP_CODE`. When a source is unavailable or the evidence is incomplete, report the exact missing result and retain the evidence already returned.
+
+## Internal mode
+
+Set `mode: internal` in the configuration file to run against a deployment that serves only the MaxCompute front end and Tunnel. In that mode `-h` listings drop every command whose every route needs public-cloud OpenAPI, BSS, the MCP gateway, or the Catalog-backed semantic service. The mode is read from configuration only; there is no flag or environment switch.
+
+An NCS login turns the mode on without any extra setting: an `auth.external.process_command` (or legacy `auth.ncs.process_command`) whose command invokes `ncs`, and a legacy `provider: ncs` configuration, all resolve to internal mode. An explicit `mode` key in the configuration still wins, so `mode: public` keeps the full listing for an NCS login.
+
+Hiding is presentation-only. A hidden command still parses and still runs when invoked by name, and reports its real source error. Use `agent manifest --json` for the authoritative list in internal mode: the top-level `availability` carries `mode`, `endpoint_overrides` and `hidden_commands`, and each command entry carries `availability.planes`, `availability.reachable` and `availability.listed_in_help`. In public mode the manifest adds only `"availability": {"mode": "public"}`.
+
+Configuring the MaxCompute OpenAPI, DataWorks OpenAPI, BSS OpenAPI or MCP endpoint restores the corresponding commands to help. Catalog-backed semantic commands stay hidden in internal mode. A command stays listed as long as one of its backends is reachable.
+
+Internal mode omits the region from signed OpenAPI requests. To call MaxCompute OpenAPI without a connection region, set `MAXCOMPUTE_OPENAPI_ENDPOINT`. Public mode still requires `auth.region_name` or `default_region`.
+
+### Quota restore and project audit evidence
+
+`quota get` accepts exact nicknames or supported internal names. Include `quota.level` as `primary` or `secondary` and `quota.parent` when the scope is known. Read configuration before any dependent metric call. `quota ha-restore plan --stdin --json` accepts exact Standard and HA primary nicknames in `source` and `target`, and an optional `timezone` such as `UTC+8`. It only reads the current state. Review each returned `nextStep` before invoking the existing approved write command and refresh the plan after every write.
+
+For explicitly scoped project audit history, `permission audit project --stdin --json` supports `actionTrail` in `dimensions` and a matching `actionTrailWindow` with offset-qualified `start` and `end`. It returns caller-visible counts and source receipts, with pagination and permission gaps distinguished from an empty event set.

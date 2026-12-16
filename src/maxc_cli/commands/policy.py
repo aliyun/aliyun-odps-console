@@ -30,7 +30,9 @@ _LOCAL_ONLY_COMMANDS = frozenset({
 
 
 def _should_load_backend(command_name: str) -> bool:
-    return command_name not in _LOCAL_ONLY_COMMANDS
+    # These signed reads resolve MaxC credentials without opening an ODPS client.
+    return (command_name not in _LOCAL_ONLY_COMMANDS and command_name not in {"meta.lineage", "meta.outputs"}
+            and not command_name.startswith("dataworks."))
 
 
 _AUTO_LOGIN_EXEMPT_COMMANDS = frozenset(_LOCAL_ONLY_COMMANDS | {

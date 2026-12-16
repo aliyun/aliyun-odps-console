@@ -23,7 +23,8 @@ def _mcp_client(self, *, require_enabled: bool = True):
         McpError,
         McpHttpClient,
         build_catalog_mint,
-        default_endpoint,
+        configured_endpoint,
+        resolve_endpoint,
     )
 
     if require_enabled and not self.config.mcp.enabled:
@@ -35,7 +36,8 @@ def _mcp_client(self, *, require_enabled: bool = True):
                 "is required."
             ),
         )
-    if not require_enabled and self.config.mcp.endpoint and self.config.mcp.endpoint_from_workspace:
+    if (not require_enabled and self.config.mcp.endpoint and self.config.mcp.endpoint_from_workspace
+            and not configured_endpoint()):
         raise ValidationError(
             "Use the user config or an explicit --config file to set a custom MCP endpoint.",
         )
@@ -53,7 +55,7 @@ def _mcp_client(self, *, require_enabled: bool = True):
             ),
         )
     try:
-        endpoint = (self.config.mcp.endpoint or "").strip() or default_endpoint(self.config.default_region)
+        endpoint = resolve_endpoint(self.config.default_region, self.config.mcp.endpoint)
         tokens = CatalogMcpTokenProvider(
             build_catalog_mint(catalog_rest, catalog_rest.endpoint or "")
         )

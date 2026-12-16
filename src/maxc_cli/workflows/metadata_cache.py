@@ -49,7 +49,7 @@ def cache_build(
                 "Could not verify whether the project uses a 2-tier or "
                 "3-tier namespace.",
                 suggestion=(
-                    f"Run `maxc meta list-schemas --project {target_project} "
+                    f"Run `maxc catalog schema list --project {target_project} "
                     "--json`, then pass --schema for a 3-tier project."
                 ),
             ) from exc
@@ -58,8 +58,8 @@ def cache_build(
                 f"Project `{target_project}` uses 3-tier namespaces; cache "
                 "build requires an explicit schema.",
                 suggestion=(
-                    f"Run `maxc meta list-schemas --project {target_project} "
-                    "--json`, then rerun `maxc meta cache build --schema <name>`."
+                    f"Run `maxc catalog schema list --project {target_project} "
+                    "--json`, then rerun `maxc catalog cache build --schema <name>`."
                 ),
             )
     if progress_callback is not None:
@@ -269,7 +269,7 @@ def _build_cache_sync(
             code="CACHE_BUILD_FAILED",
             message=f"Failed to cache all {len(tables)} table(s).",
             suggestion=(
-                "Inspect data.errors, verify project/schema access, and retry `maxc meta cache build`."
+                "Inspect data.errors, verify project/schema access, and retry `maxc catalog cache build`."
             ),
             recoverable=True,
             context={"errors": errors[:10]},

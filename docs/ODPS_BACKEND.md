@@ -29,7 +29,7 @@ registration, routing ownership and the signed OpenAPI and MCP adapters.
 | `job wait` | Polling loop: `instance.reload()` every 3s | ✅ Full | Default 300s timeout; configurable via `--timeout` |
 | `job result` | `instance.get_result()` + cursor-based pagination | ✅ Full | `--max-rows` (default 100) + `--cursor`; can atomically publish a completed page with `--output` |
 | `job cancel` | `instance.stop()` | ✅ Full | |
-| `job list` | `project.instances` | ✅ Full | Default limit=20, configurable |
+| `job list` | `project.instances` | ✅ Project lists | Recent lists default to 20. An explicit window also uses FE, with an exclusive end and a continuation cursor. Quota and same-signature history use the observation index and return a warning. |
 | `job diagnose` | Composite: `instance.status` + `task_summary` + `logview` | ⚠️ Assembled | No dedicated diagnose API; inferences from status and logs |
 
 ### Metadata Commands

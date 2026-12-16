@@ -6,10 +6,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import fe_ops
+from . import dataworks, fe_ops
 from .services import WireHandler, server
 
-HOSTS = {"maxcompute.cn-shanghai.aliyuncs.com", "business.aliyuncs.com"}
+HOSTS = {"maxcompute.cn-shanghai.aliyuncs.com", "business.aliyuncs.com", *dataworks.HOSTS}
 REQUEST_ID = "fixture-pop-verified"
 CASES_FILE = Path(__file__).with_name("pop_cases.json")
 DIAGNOSIS = {"projectName": "test_project", "instanceId": "fixture-job", "jobInsightId": "fixture-diagnosis"}
@@ -67,6 +67,13 @@ def pop_proxy(root, certificate):
             traffic.append((f"{self.command} {action} {request.path}", accepted))
             if not accepted:
                 self.respond({"Code": "INVALID_FIXTURE_REQUEST", "RequestId": REQUEST_ID}, status=400)
+                return
+            if host in dataworks.HOSTS:
+                result = dataworks.response(action, self.command, query, body, self.headers)
+                if result is None:
+                    self.respond({"Code": "BAD_DATAWORKS_REQUEST", "RequestId": REQUEST_ID}, status=400)
+                else:
+                    self.respond({"RequestId": REQUEST_ID, **result})
                 return
             if action == "GetTenantSetting" and not query:
                 data = dict(settings)
@@ -153,6 +160,19 @@ def pop_proxy(root, certificate):
             elif action == "QuerySettleBill" and (settlement := settlement_page(query)) is not None:
                 self.respond(settlement)
                 return
+            elif request.path.startswith(("/api/v1/quotas/standard_pool/", "/api/v1/quotas/ha_pool/")):
+                source = request.path.startswith("/api/v1/quotas/standard_pool/")
+                root = {"id": "1" if source else "2", "nickName": "standard_pool" if source else "ha_pool",
+                        "regionId": "cn-shanghai", "tenantId": "123456", "status": "ON", "type": "FUXI_OFFLINE",
+                        "parameter": {"minCU": 8, "maxCU": 8},
+                        "billingPolicy": {"billingMethod": "subscription",
+                                          "odpsSpecCode": "OdpsPlusStandard" if source else "OdpsPlusHa"}}
+                child = {"id": "3" if source else "4", "nickName": "default_src" if source else "default_dst",
+                         "parentId": root["id"], "createTime": 1, "type": "FUXI_OFFLINE",
+                         "parameter": {"minCU": 8, "maxCU": 8}}
+                plan = {"name": "Default", "quota": {**root, "subQuotaInfoList": [child]}}
+                data = {"QueryQuota": root, "GetEffectivePlan": plan, "ListQuotasPlans": {"planList": [plan]},
+                        "GetQuotaSchedule": {"schedules": []}}[action]
             elif action == "QueryQuota":
                 data = {"nickName": "analytics", "name": "analytics", "id": "10001", "tenantId": "123456",
                         "type": "FUXI_OFFLINE", "regionId": "cn-shanghai"}
@@ -226,6 +246,37 @@ def check_fe_exchange(cli, name, args, wire, traffic, fe_traffic, *, request=Non
     return data
 
 
+def dataworks_commands(cli, traffic):
+    name = "catalog.table.lineage"
+    args = ["events", "--project", "test_project", "--direction", "up", "--limit", "1"]
+    wire = ["POST GetMetaTableLineage /"]
+    data = check_exchange(cli, name, args, wire, traffic)
+    cursor = data.get("pagination", {}).get("next_cursor")
+    cli.expect(name, data.get("tables") == [{"table_guid": "odps.test_project.raw_events", "table_name": "raw_events"}]
+               and cursor and data["source"]["requestId"] == REQUEST_ID, "Missing lineage or continuation")
+    if cursor:
+        last = check_exchange(cli, name, [*args, "--cursor", cursor], wire, traffic)
+        cli.expect(name, last.get("tables") == [] and last["pagination"]["has_more"] is False, "Invalid last page")
+    name = "catalog.table.outputs"
+    data = check_exchange(cli, name, ["--table-guid", "odps.test_project.events", "--limit", "1",
+                                      "--start-date", "2026-12-14", "--end-date", "2026-12-15"],
+                          ["POST GetMetaTableOutput /"], traffic)
+    cli.expect(name, data.get("outputs") and data["outputs"][0]["dw_task_instance_id"] == 1001
+               and data["pagination"]["total"] == 1, "DataWorks output record missing")
+
+    for name, args, event, field, expected in dataworks.cases("MAXCOMPUTE_DATAWORKS_ENDPOINT" in cli.env):
+        data = check_exchange(cli, name, args.split(), [event + " /"], traffic)
+        cli.expect(name, dataworks.PRIVATE not in json.dumps(data), "Unexpected raw DataWorks content")
+        value = data
+        try:
+            for key in field.split("."):
+                value = value[int(key) if key.isnumeric() else key]
+        except (IndexError, KeyError, TypeError):
+            value = None
+        cli.expect(name, value == expected and data["source"]["requestId"] == REQUEST_ID,
+                   f"Unexpected DataWorks result for {field}")
+
+
 def control_plane_commands(cli, proxy, traffic, fe_traffic):
     cases = json.loads(CASES_FILE.read_text(encoding="utf-8"))
     cli.env.update({
@@ -235,6 +286,20 @@ def control_plane_commands(cli, proxy, traffic, fe_traffic):
         # Deliberately different from auth.region_name in the selected config.
         "ALIBABA_CLOUD_REGION": "cn-hangzhou", "MAXC_CLI_NAME": "aliyun maxc",
     })
+    dataworks_commands(cli, traffic)
+    # A separate synthetic STS identity must use the internal version and host.
+    original = cli.env["MAXC_CONFIG"]
+    config = json.loads(Path(original).read_text(encoding="utf-8"))
+    config["mode"] = "internal"
+    config["auth"].update(provider="sts_token", security_token="fixture-session")
+    internal = cli.home / "dw-internal.yaml"
+    internal.write_text(json.dumps(config), encoding="utf-8")
+    cli.env.update(MAXC_CONFIG=str(internal), MAXCOMPUTE_DATAWORKS_ENDPOINT="dw-fixture.invalid")
+    try:
+        dataworks_commands(cli, traffic)
+    finally:
+        cli.env["MAXC_CONFIG"] = original
+        cli.env.pop("MAXCOMPUTE_DATAWORKS_ENDPOINT")
     allowed_reads = {"permission.audit.project", "network.link.list", "network.link.get", "network.endpoint.list", "schedule.maxagent.get", "schedule.maxagent.list", "schedule.maxagent.runs"}
     for name, case in cases["reads"].items():
         if name == "data.preview":
@@ -244,6 +309,14 @@ def control_plane_commands(cli, proxy, traffic, fe_traffic):
         else:
             check_exchange(cli, name, [*case.get("args", []), "--stdin"], case["wire"], traffic,
                            request=case["request"], allowed=name in allowed_reads)
+    name = "quota.ha-restore.plan"
+    wire = [f"GET {action} /api/v1/quotas/{pool}/{suffix}" for pool in ("standard_pool", "ha_pool")
+            for action, suffix in (("QueryQuota", "query"), ("GetEffectivePlan", "effectivePlan/"),
+                                   ("ListQuotasPlans", "plans"), ("GetQuotaSchedule", "schedule"))]
+    plan = check_exchange(cli, name, ["--stdin"], wire, traffic,
+                          request={"source": "standard_pool", "target": "ha_pool", "timezone": "UTC+8"})
+    cli.expect(name, plan.get("status") == "verified" and plan.get("childMapping") == {"default_src": "default_dst"}
+               and "nextStep" in plan and plan["nextStep"] is None, "Matching HA pools must need no changes")
     name = "billing.settlement.get"
     wire = "POST QuerySettleBill /"
     first = check_exchange(cli, name, ["--stdin"], [wire, wire], traffic, request=SETTLEMENT)

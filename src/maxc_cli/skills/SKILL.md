@@ -1,6 +1,6 @@
 ---
 name: alibabacloud-maxcompute-cli
-description: Work with Alibaba Cloud MaxCompute (ODPS) through the CLI. Use for table schemas and partitions, MaxCompute SQL, existing jobs and results, access checks, Tunnel transfers, semantic packages, or cited product documentation. Not for generic SQL tutoring, writing PyODPS SDK code, or developing the CLI itself.
+description: Work with Alibaba Cloud MaxCompute (ODPS) through the CLI. Use for schemas and partitions, DataWorks table and column lineage, output history, workspaces, scheduled task instances and quality checks, MaxCompute SQL, existing jobs and results, access checks, Tunnel transfers, semantic packages, or cited product documentation. Not for generic SQL tutoring, writing PyODPS SDK code, or developing the CLI itself.
 ---
 
 # MaxCompute CLI
@@ -21,13 +21,14 @@ UA="AlibabaCloud-Agent-Skills/alibabacloud-maxcompute-cli/$(openssl rand -hex 16
 
 Choose the manifest entry for the intended command, not necessarily `catalog.table.describe`. Use its `requirements`, conditional `effects`, `arguments` and `output`; `query` also covers cost and explain. On older installations use the command's `--help` or the unfiltered `agent manifest --json`.
 
-Context is local (`network_checked=false`). Proceed with data operations only when online doctor returns `data.ready=true` for the intended connection. To identify the caller use `{{cli}} auth whoami --user-agent "$UA" --json`. Keep a working identity; for first login or a failed readiness check use [connection setup](references/bootstrap-flow.md), [authentication and managed providers](references/bootstrap-auth.md), or [installation/PATH](references/setup-install.md) as needed. Never ask for secrets in chat.
+Context is local (`network_checked=false`). For DataWorks requests, check [DataWorks access](references/dataworks-access.md) first. An access question alone needs no cloud probe. For MaxCompute data operations, proceed only when online doctor returns `data.ready=true` for the intended connection. To identify the caller use `{{cli}} auth whoami --user-agent "$UA" --json`. Keep a working identity; for first login or a failed readiness check use [connection setup](references/bootstrap-flow.md), [authentication and managed providers](references/bootstrap-auth.md), or [installation/PATH](references/setup-install.md) as needed. Never ask for secrets in chat.
 
 ## Choose the workflow
 
 | User wants | Start here |
 |---|---|
 | Schema, columns, projects, access, or local cache | [Catalog and scope](references/command-patterns.md). For structure alone use `catalog table describe --metadata-only`; no sample, partition values, or cache fallback. |
+| DataWorks workspaces, lineage, output history, scheduled tasks or quality runs | [Check DataWorks access](references/dataworks-access.md) before calls. [Trace a table or column](references/command-patterns.md#trace-a-table-in-dataworks) or [inspect workspaces, instances and quality](references/dataworks.md). |
 | A SQL draft or a partition filter | [Ground the SQL](references/text2sql-principles.md) in verified names and [partition values](references/partition-guide.md). For dialect-specific questions see [SELECT syntax](references/maxcompute-select-guide.md) or [query examples](references/sql-query-patterns.md). |
 | Run, cost or explain SQL; resume or diagnose a job | [Queries and jobs](references/query-jobs.md). Estimate broad scans first. A job ID means follow that job, not submit the SQL again. For leading SET hints see [SQL settings](references/maxcompute-sql-notes.md); for compiler errors see [SQL errors](references/sql-common-errors.md). |
 | Call a registered UDF, UDAF or UDTF | [Registered functions](references/registered-functions.md). Registration metadata does not prove a call signature or runtime. |

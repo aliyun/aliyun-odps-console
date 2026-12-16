@@ -209,7 +209,7 @@ def register(subparsers):
         ("check-table-acl", "project_acl_get", "Check SELECT or DESCRIBE on an exact table for the current MaxCompute connection"),
         ("user-permissions", "project_user_permissions_get", "Read the exact project user permission document"),
         ("table-grants", "table_grants_get", "Read the source grants document for an exact table"),
-        ("project-audit", "project_audit_read", "Read audit inventories for explicit projects and dimensions"),
+        ("project-audit", "project_audit_read", "Read project audit inventories and optional bounded ActionTrail evidence"),
         ("role-policy", "project_role_policy_get", "Read the policy of an exact project role"),
         ("trusted-projects", "trusted_projects_list", "List the projects trusted by an exact project"),
         ("audit-details", "audit_details_get", "Read tenant users, tenant role policy, or exact project-role evidence"),

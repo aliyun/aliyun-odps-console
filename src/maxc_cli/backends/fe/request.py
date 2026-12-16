@@ -2,6 +2,25 @@
 
 from contextlib import contextmanager
 
+from odps.rest import RestClient
+
+
+class TableDataRestClient(RestClient):
+    """Correct the legacy table-sampling parameter in older PyODPS releases.
+
+    Remove this shim when MaxC's minimum PyODPS version includes the
+    Table.head() fix that sends curr_schema for legacy table samples.
+    """
+
+    def get(self, url, stream=False, **kwargs):
+        params = kwargs.get("params") or {}
+        if kwargs.get("action") == "data" and "linenum" in params and "schema_name" in params:
+            params = dict(params)
+            schema_name = params.pop("schema_name")
+            params.setdefault("curr_schema", schema_name)
+            kwargs["params"] = params
+        return super().get(url, stream=stream, **kwargs)
+
 
 @contextmanager
 def _request_options(timeout=30, *, read_timeout=None, local_timezone=None):
@@ -9,7 +28,6 @@ def _request_options(timeout=30, *, read_timeout=None, local_timezone=None):
 
     from odps import options
     from odps.config import option_context
-    from odps.rest import RestClient
 
     # Older SDKs freeze retries in endpoint-cached adapters; keep reader pools isolated.
     session_local = RestClient._session_local

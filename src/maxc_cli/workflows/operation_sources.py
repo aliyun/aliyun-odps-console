@@ -23,8 +23,12 @@ class OperationSources:
     def __init__(self, backend):
         self.backend = backend
         self.region = backend.settings.get("region_name")
+        self.internal = getattr(getattr(backend, "config", None), "mode", "public") == "internal"
 
     def _require_region(self):
+        # An internal deployment selects its own host and has no region to validate.
+        if self.internal:
+            return
         if not self.region or not re.fullmatch(r"[a-z][a-z0-9-]{1,62}", self.region):
             raise FeatureUnavailableError(
                 "Configure the current MaxCompute connection region.",

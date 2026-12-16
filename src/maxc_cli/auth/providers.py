@@ -65,6 +65,17 @@ class ResolvedAuthConnection:
 
     _MINIMUM_PYODPS = "0.12.0"
 
+    def openapi_account(self):
+        """Resolve signing material without starting a PyODPS session."""
+        if self.provider == "external":
+            # CredentialProviderAccount normally loads this on the first FE request.
+            from odps.accounts import StsAccount
+
+            credential = self.account.provider.get_credential()
+            return StsAccount(credential.get_access_key_id(), credential.get_access_key_secret(),
+                              credential.get_security_token())
+        return self.account if self.account is not None else self
+
     def create_client(self):
         from ..backends.enterprise_tls import configure_enterprise_tls_env
         from ..backends.request_context import configure_user_agent
@@ -75,6 +86,8 @@ class ResolvedAuthConnection:
         configure_user_agent()
         try:
             from odps import ODPS
+
+            from ..backends.fe.request import TableDataRestClient
         except ImportError as exc:
             raise FeatureUnavailableError("pyodps is not installed in the current environment.") from exc
 
@@ -84,6 +97,7 @@ class ResolvedAuthConnection:
             "project": self.project,
             "endpoint": self.endpoint,
             "region_name": self.region_name or None,
+            "rest_client_cls": TableDataRestClient,
         }
         if self.tunnel_endpoint:
             kwargs["tunnel_endpoint"] = self.tunnel_endpoint

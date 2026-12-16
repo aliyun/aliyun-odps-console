@@ -175,8 +175,12 @@ def _query_value(key, value, *, compact_date=False):
 
 
 def _quota_path(value):
-    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+#[A-Za-z0-9_.-]+", value):
+    from .operations import path_id
+
+    if not isinstance(value, str) or value.count("#") != 1:
         raise ValidationError("Use the exact parent#child Quota nickname path.")
+    for nickname in value.split("#"):
+        path_id(nickname)
     return value
 
 

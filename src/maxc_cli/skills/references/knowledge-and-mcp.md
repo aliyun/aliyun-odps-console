@@ -1,6 +1,6 @@
 # Product documentation versus an MCP bridge
 
-For a product rule, hint, or error code, use `knowledge search` to retrieve documentation passages or `knowledge ask` to get an answer with citations. Use a generic documentation prompt. Both commands use the hosted MCP endpoint and require an existing authorized identity and `mcp.enabled: true`.
+For a product rule, hint, or error code, use `knowledge search` to retrieve documentation passages or `knowledge ask` to get an answer with citations. Use a generic documentation prompt. No default project is required. Do not enumerate or select projects to answer documentation questions. Both commands use the hosted MCP endpoint and require an existing authorized identity and `mcp.enabled: true`.
 
 ```bash
 {{cli}} knowledge search "partition pruning" --limit 3 --user-agent "$UA" --json

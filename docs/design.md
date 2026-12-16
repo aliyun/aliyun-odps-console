@@ -245,8 +245,6 @@ project_context: |
   - 主分区字段: dt (格式 yyyy-MM-dd)
 
 # 安全配置
-allowed_operations:
-  - SELECT
 sensitive_columns:
   - user_phone
   - id_card_no

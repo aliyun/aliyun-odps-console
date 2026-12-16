@@ -17,6 +17,7 @@ SECTIONS = (
     "dataReferences", "semanticModel", "instructions", "metricDefinitions",
     "verifiedQueries", "glossary", "benchmarks",
 )
+LINEAGE_SECTION = "lineage"
 OBJECT_FIELDS = ("description", "tags", "dataScope")
 MAX_FILE_BYTES = 16 * 1024 * 1024
 
@@ -139,11 +140,63 @@ def writable_references(refs: Any) -> list:
     return cleaned
 
 
+def validate_lineage(graph):
+    def invalid(message):
+        raise ValidationError("Invalid SemanticSpec lineage: " + message)
+
+    def check_tree(value, depth=0):
+        if depth > 16:
+            invalid("JSON nesting exceeds 16 levels.")
+        if isinstance(value, dict):
+            if value.keys() & {"tableId", "fieldId"}:
+                invalid("Catalog tableId and fieldId are reserved.")
+            for child in value.values():
+                check_tree(child, depth + 1)
+        elif isinstance(value, list):
+            for child in value:
+                check_tree(child, depth + 1)
+
+    if not isinstance(graph, dict) or graph.get("granularity") != "COLUMN":
+        invalid("expected a COLUMN graph.")
+    check_tree(graph)
+    if len(json.dumps(graph, ensure_ascii=False, separators=(",", ":")).encode()) > 1900 * 1024 - 12:
+        invalid("graph exceeds the Catalog byte limit.")
+    nodes, edges = graph.get("nodes", []), graph.get("edges", [])
+    if not isinstance(nodes, list) or len(nodes) > 10_000 or not isinstance(edges, list) or len(edges) > 20_000:
+        invalid("node or edge count exceeds the Catalog limit.")
+    columns = set()
+    for index, node in enumerate(nodes):
+        if not isinstance(node, dict) or type(node.get("index")) is not int or node["index"] != index:
+            invalid("node indexes must match array positions.")
+        names = tuple(node.get(key) for key in ("project", "table", "column"))
+        schema = node.get("schema", "")
+        if any(not isinstance(value, str) or not value for value in names) or (
+            "schema" in node and (not isinstance(schema, str) or not schema)
+        ):
+            invalid("nodes require exact project, table and column identifiers.")
+        key = (schema, *names)
+        if key in columns:
+            invalid("column tuples must be unique.")
+        columns.add(key)
+    pairs = set()
+    for edge in edges:
+        if not isinstance(edge, dict):
+            invalid("each edge must be an object.")
+        pair = (edge.get("from"), edge.get("to"))
+        if any(type(index) is not int or not 0 <= index < len(nodes) for index in pair) or pair in pairs:
+            invalid("each edge must connect two valid indexes with a unique direction.")
+        pairs.add(pair)
+
+
 def writable_content(content: Any) -> dict:
-    if not isinstance(content, dict) or set(content) - set(SECTIONS):
+    if not isinstance(content, dict) or set(content) - {*SECTIONS, LINEAGE_SECTION}:
         raise ValidationError("content must contain only supported SemanticSpec sections.")
     result = copy.deepcopy(content)
     for key, item in result.items():
+        if key == LINEAGE_SECTION:
+            if item is not None:
+                validate_lineage(item)
+            continue
         expected = dict if key in ("semanticModel", "instructions", "benchmarks") else list
         if not isinstance(item, expected):
             raise ValidationError(f"Invalid container type for section {key}.")

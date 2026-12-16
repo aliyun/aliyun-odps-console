@@ -516,3 +516,36 @@ def test_answer_text_moved_to_a_sibling_key_is_still_found(tmp_path, monkeypatch
     monkeypatch.setattr(app, "_mcp_client", lambda: StubMcpClient(_wrap(structured)))
 
     assert app.kb_ask("x").to_dict()["data"]["answer"]["text"].startswith("Set odps.sql")
+
+
+@pytest.mark.parametrize("group,verb", [("knowledge", "ask"), ("knowledge", "search")])
+def test_regional_knowledge_without_project(tmp_path, monkeypatch, group, verb):
+    from odps import ODPS
+
+    from maxc_cli.backends import maxagent_mcp
+    from maxc_cli.cli import run
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for key in ("MAXCOMPUTE_PROJECT", "ODPS_PROJECT"):
+        monkeypatch.delenv(key, raising=False)
+    config = tmp_path / "maxc.yaml"
+    config.write_text(
+        "default_region: cn-hangzhou\nmcp:\n  enabled: true\n"
+        "auth:\n  provider: sts_token\n  access_id: test-only\n  secret_access_key: test-only\n"
+        "  security_token: test-only\n  endpoint: https://service.cn-hangzhou.maxcompute.aliyun.com/api\n"
+    )
+    monkeypatch.setattr(ODPS, "catalog_endpoint", property(lambda self: "catalog.example.com"))
+    monkeypatch.setattr(ODPS, "get_project", lambda *a, **kw: pytest.fail("unexpected project lookup"))
+    monkeypatch.setattr(ODPS, "list_projects", lambda *a, **kw: pytest.fail("unexpected project list"))
+    endpoints = []
+    def mint(rest, endpoint):
+        endpoints.append((rest.endpoint, endpoint))
+        return lambda: {}
+    monkeypatch.setattr(maxagent_mcp, "build_catalog_mint", mint)
+    stub = StubMcpClient(_wrap(_ask_structured() if verb == "ask" else _search_structured()))
+    monkeypatch.setattr(maxagent_mcp, "McpHttpClient", lambda *a, **kw: stub)
+    out = StringIO()
+    rc = run(["--config", str(config), group, verb, "UDF", "--json"], cwd=tmp_path, stdout=out)
+    assert rc == 0, out.getvalue()
+    assert endpoints == [("https://catalog.example.com", "https://catalog.example.com")]
+    assert stub.calls

@@ -1396,6 +1396,8 @@ def _command_manifest(parser: argparse.ArgumentParser) -> dict[str, Any]:
     """Generate an Agent-readable manifest from the live parser tree."""
     from maxc_cli import __version__
 
+    from ..availability import manifest_availability, manifest_summary
+
     commands: list[dict[str, Any]] = []
 
     def _walk(
@@ -1455,6 +1457,9 @@ def _command_manifest(parser: argparse.ArgumentParser) -> dict[str, Any]:
             if operation_id in OPS_WRITES:
                 operation = OPS_WRITES[operation_id]
                 entry["request_schema"] = ops_write_schemas()[operation.contract]
+            availability = manifest_availability(parser, command, current)
+            if availability is not None:
+                entry["availability"] = availability
             if views:
                 entry["request_views"] = sorted(view for view in views if view)
                 default_view = current.get_default("command_view")
@@ -1733,5 +1738,6 @@ def _command_manifest(parser: argparse.ArgumentParser) -> dict[str, Any]:
             }
         },
         "command_count": len(commands),
+        "availability": manifest_summary(parser),
         "commands": commands,
     }

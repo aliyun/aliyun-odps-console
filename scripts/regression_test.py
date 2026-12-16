@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from release_e2e.pop import control_plane_commands, pop_proxy
-from release_e2e.services import PROJECT, emulator, fixtures
+from release_e2e.services import JOB_WINDOW, JOB_WINDOW_OUTCOMES, PROJECT, emulator, fixtures
 from release_e2e.upgrade import isolated_env, require
 
 
@@ -152,6 +152,19 @@ def data_commands(cli):
         cli.fail("data.download", "Download did not create a CSV file")
 
 
+def windowed_job_list(cli):
+    args = ("--project", PROJECT, "--start", JOB_WINDOW[0], "--end", JOB_WINDOW[1], "--limit", "50")
+    result = cli.call("job.list", *args, keys=("runs", "provenance"))
+    cli.expect("job.list", result.get("provenance", {}).get("action") == "ListInstances"
+               and result.get("total") == len(JOB_WINDOW_OUTCOMES),
+               "Project job window did not return the expected FE instances")
+    for status in JOB_WINDOW_OUTCOMES:
+        result = cli.call("job.list", *args, "--status", status, keys=("runs",))
+        runs = [(row["jobRef"]["instanceId"], row["status"]) for row in result.get("runs", [])]
+        cli.expect("job.list", runs == [(f"window-job-{status}", status)],
+                   f"FE job status filter {status} returned the wrong outcome")
+
+
 def job_commands(cli):
     result = cli.call("query.run", "--stdin", input_text="SELECT 7 AS e2e_value",
                       keys=("result",)).get("result", {})
@@ -185,6 +198,7 @@ def job_commands(cli):
     worker = cli.call("job.worker.log", job_id, "fixture_worker_log", keys=("content",))
     cli.expect("job.worker.log", worker.get("content") == "fixture worker log", "Incorrect worker log")
     cli.call("job.list", keys=("jobs",))
+    windowed_job_list(cli)
     cancel = cli.call("query.submit", "SELECT 14 AS cancel_value", statuses=("pending", "success"))
     cancel_id = cancel.get("job_id", "fixture_missing_job")
     cli.call("job.cancel", cancel_id, "--allow-write", statuses=("success", "pending"))

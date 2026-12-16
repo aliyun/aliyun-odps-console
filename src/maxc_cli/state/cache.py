@@ -460,7 +460,7 @@ class LocalCache:
                 f"Local cache cannot be read as a zero-write snapshot while `{name}` exists.",
                 suggestion=(
                     "Wait for any active cache build to finish. If no writer is active, "
-                    "run `maxc meta cache build --json` to refresh and checkpoint the cache, "
+                    "run `maxc catalog cache build --json` to refresh and checkpoint the cache, "
                     "then retry; the CLI will not return a potentially stale snapshot."
                 ),
             )
@@ -488,7 +488,7 @@ class LocalCache:
             "Local cache changed while the zero-write snapshot was being read.",
             suggestion=(
                 "Wait for any active cache build to finish. If no writer is active, "
-                "run `maxc meta cache build --json` to refresh and checkpoint the cache, "
+                "run `maxc catalog cache build --json` to refresh and checkpoint the cache, "
                 "then retry; the CLI will not return a potentially stale snapshot."
             ),
         )
@@ -692,7 +692,7 @@ class LocalCache:
         if not self.database_available:
             raise ValidationError(
                 f"Local cache database does not exist: {self.db_path}",
-                suggestion="Run `maxc meta cache build` to create the metadata cache.",
+                suggestion="Run `maxc catalog cache build` to create the metadata cache.",
             )
 
         directory = None

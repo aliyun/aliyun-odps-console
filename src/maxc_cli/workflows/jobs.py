@@ -834,7 +834,7 @@ def job_diagnose_request(self, request, *, diagnosis_id=None, on_progress=None):
             raise FeatureUnavailableError("Configure MaxCompute before requesting a native diagnosis.")
         api = OperationSources(self.backend)
         if request.get("region", api.region) != api.region:
-            raise ValidationError("The native diagnosis region must match the configured Ops source.")
+            raise ValidationError("The native diagnosis region must match the configured OpenAPI region.")
         target = {"project": project, "instanceId": instance, "region": api.region}
         try:
             envelope = run_native_job_diagnosis(api, target, diagnosis_id=diagnosis_id, on_progress=on_progress)

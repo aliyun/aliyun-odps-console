@@ -118,3 +118,9 @@ acceptance, read the same `specId` and Published revision through DataAgent or t
 console. Command success alone does not prove a deployment, permanent retention,
 or historical-version search. Service-side validation, compilation and approval
 use their owning workflows.
+
+### Column lineage
+
+Use `semantic package get <name> --lineage --source PUBLISHED --json` for the current graph. Select `USER_DRAFT` or `SYSTEM_SUGGESTIONS` explicitly when requested. Use `--lineage-page-size 100` and the next offset with the same `--expected-revision`, or select a known node index with `--lineage-node`. Use `semantic package export <name> --include-lineage --output draft.json` before editing a graph and the existing reviewed diff/apply workflow. An omitted graph preserves it. An explicit null clears it.
+
+Use `semantic suggestions generate --selection create-new --generation-scopes LINEAGE` with the exact package ID, DataScan name and project. Pass dates as a UTC half-open window using `--lineage-start-date` and `--lineage-end-date-exclusive`. Preview first. Generate and apply using the same reviewed identifiers and approvals, then publish the exact Draft revision with `--include-lineage` to check graph readback.

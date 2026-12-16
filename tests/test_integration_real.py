@@ -62,8 +62,6 @@ state_dir: .maxc/state
 cache_dir: .maxc/cache
 backend:
   type: auto
-allowed_operations:
-  - SELECT
 project_context: 集成测试项目
 """
     config_file = tmp_config_dir / "config.yaml"

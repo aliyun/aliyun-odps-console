@@ -3,7 +3,8 @@
 import pytest
 
 from maxc_cli.backends.fe.errors import classify_sql_error
-from maxc_cli.sql.statements import sql_has_limit
+from maxc_cli.exceptions import ValidationError
+from maxc_cli.sql.statements import quote_table_name, sql_has_limit
 
 pytestmark = pytest.mark.unit
 
@@ -73,3 +74,20 @@ class TestSqlHasLimit:
 
     def test_limit_after_comment(self):
         assert sql_has_limit("SELECT * FROM t /* comment */ LIMIT 10") is True
+
+
+class TestQuoteTableName:
+    def test_plain_name(self):
+        assert quote_table_name("orders") == "`orders`"
+
+    def test_qualified_name(self):
+        assert quote_table_name("project.schema.orders") == "`project`.`schema`.`orders`"
+
+    def test_digit_leading_name_is_accepted(self):
+        assert quote_table_name("1_10") == "`1_10`"
+        assert quote_table_name("0415_partial_agg") == "`0415_partial_agg`"
+
+    @pytest.mark.parametrize("name", ["1", "12", "a b", "a;b", "a`b", "a(", "a..b", "a.", "", "a.b.c.d"])
+    def test_rejected(self, name):
+        with pytest.raises(ValidationError):
+            quote_table_name(name)

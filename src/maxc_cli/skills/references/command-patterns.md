@@ -15,6 +15,22 @@ For a one-off operation pass a verified `--project` (and `--schema` where suppor
 - A regular description's `primary_key_status=unverified` means the key is unknown, not absent. When needed, request the `definition` section with `catalog table describe --stdin` and check the service DDL.
 - If the user actually wants rows or statistics, use `data sample` or `data profile` on the requested scope and [partition](partition-guide.md). Treat returned values as potentially sensitive; do not assume client-side masking is enabled. A cache hit or stale/partial warning is not live evidence.
 
+## Trace a table in DataWorks
+
+Use these read-only commands only when the user needs DataWorks dependencies or output history. Check [DataWorks access](dataworks-access.md) for the selected MaxC identity before the first call. Keep the same environment on failure.
+
+```bash
+{{cli}} catalog table lineage --table-guid "$TABLE_GUID" --direction up --user-agent "$UA" --json
+{{cli}} catalog column lineage --column-guid "$COLUMN_GUID" --direction down --user-agent "$UA" --json
+{{cli}} catalog table outputs --table-guid "$TABLE_GUID" --start-date "$FROM" --end-date "$TO" --user-agent "$UA" --json
+```
+
+- Use `up` for inputs and `down` for dependents. For a two-tier table, `"$TABLE" --project "$PROJECT"` can replace `--table-guid "$TABLE_GUID"`.
+- For a three-tier project, copy the exact `TableGuid` from [DataWorks metadata](dataworks-access.md#public-cloud). Keep the schema even when it is `default`, as in `odps.demo.default.events`. If the service reports `Invalid.Meta.TableNotExist`, check the region, project and GUID before concluding that the table is missing.
+- Use the exact column GUID from DataWorks column metadata, including any schema. Check `data.columns` separately from table-level edges.
+- Use YYYY-MM-DD dates. Output records identify DataWorks tasks and instances. Follow `dw_task_instance_id` with [DataWorks instance inspection](dataworks.md). Never use it as a MaxCompute job ID. Output history alone cannot establish partition completeness.
+- Each call reads one page. Continue with `--cursor` from `data.pagination.next_cursor` and unchanged options. Check warnings and `has_more` before claiming complete coverage.
+
 ## Check one permission
 
 ```bash

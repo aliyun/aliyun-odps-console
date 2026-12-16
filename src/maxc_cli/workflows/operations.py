@@ -10,6 +10,7 @@ from hashlib import sha256
 from itertools import islice
 from urllib.parse import quote
 
+from ..backends.actiontrail import audit_window, instant, read_project_events
 from ..backends.fe.errors import translate_odps_error
 from ..backends.pop.diagnosis import read_sql_job_diagnosis
 from ..contracts.pagination import (
@@ -24,6 +25,7 @@ from ..exceptions import (
     BackendConnectionError,
     FeatureUnavailableError,
     MaxCError,
+    NotFoundError,
     PermissionDeniedError,
     ValidationError,
 )
@@ -39,6 +41,7 @@ from .operation_details import (
     read_tunnel_quotas,
 )
 from .operation_sources import _LOGVIEW_LIMIT, OperationSources
+from .quota_ha_restore import plan_quota_ha_restore
 
 JOB_METRICS = {
     "job_count": ("num", "total"), "cpu_usage": ("cpu", "total"),
@@ -119,17 +122,48 @@ def logview_graph(data, limit, provenance):
     return visible, len(nodes) <= limit and len(edges) <= limit
 
 
+def quota_internal_name(value):
+    return re.fullmatch(r"(?:os|dp)_[A-Za-z0-9_.-]+", value) is not None
+
+
+def quota_matches(value, nickname, internal):
+    return value == nickname or quota_internal_name(value) and value == internal
+
+
 def quota_ref(value):
-    ref = fields(value, ("kind", "name", "parent"))
+    ref = fields(value, ("kind", "name", "parent", "level"))
     if ref.get("kind", "quota") != "quota":
         raise ValidationError("Use an exact Quota reference.")
     result = {"name": path_id(ref.get("name"))}
+    if "level" in ref:
+        if ref["level"] not in ("primary", "secondary") or (ref["level"] == "primary" and "parent" in ref):
+            raise ValidationError("The supplied Quota level conflicts with the selected scope.")
+        result["level"] = ref["level"]
     if "parent" in ref:
         parent = fields(ref["parent"], ("kind", "name"))
         if parent.get("kind", "quota") != "quota":
             raise ValidationError("Use an exact parent Quota reference.")
         result["parent"] = {"name": path_id(parent.get("name"))}
     return result
+
+
+def job_filters(request):
+    if "filters" not in request:
+        return {}
+    filters = dict(fields(request["filters"], ("instanceIds", "status", "jobType")))
+    if not filters:
+        raise ValidationError("Specify at least one job filter.")
+    if "instanceIds" in filters:
+        ids = filters["instanceIds"]
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 100:
+            raise ValidationError("An instance filter must contain 1 to 100 exact IDs.")
+        ids = sorted(source_id(item) for item in ids)
+        if len(ids) != len(set(ids)):
+            raise ValidationError("Instance filters cannot repeat an ID.")
+        filters["instanceIds"] = ids
+    if "jobType" in filters:
+        filters["jobType"] = short_name(filters["jobType"])
+    return filters
 
 
 def fe_quota_snapshot(quota, region):
@@ -151,11 +185,17 @@ def fe_quota_snapshot(quota, region):
     }
 
 
+def parse_window_timestamp(value):
+    # Python 3.9 requires a colon in the UTC offset for fromisoformat().
+    offset = re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", value.replace("Z", "+00:00"))
+    return datetime.fromisoformat(offset)
+
+
 def time_window(value, *, max_days=7):
     spec = fields(value, ("start", "end", "timezone", "interval"))
     try:
         zone = timezone_from_name(spec["timezone"], field="window.timezone") if spec.get("timezone") else None
-        instants = [datetime.fromisoformat(spec[key].replace("Z", "+00:00")) for key in ("start", "end")]
+        instants = [parse_window_timestamp(spec[key]) for key in ("start", "end")]
         if any(value.microsecond for value in instants):
             raise ValueError("whole-second timestamp required")
         if any(value.tzinfo is None for value in instants):
@@ -166,7 +206,7 @@ def time_window(value, *, max_days=7):
         start, end = (int(value.timestamp()) for value in instants)
         date_only = all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", spec[key]) for key in ("start", "end"))
         length = (instants[1].date() - instants[0].date()).days * 86400 if date_only else end - start
-        if not (start < end and 0 < length <= max_days * 86400
+        if not (start < end and length > 0 and (max_days is None or length <= max_days * 86400)
                 and spec.get("interval", "[start,end)") == "[start,end)"):
             raise ValueError("invalid bounds")
     except (KeyError, ValueError, TypeError, AttributeError, OverflowError) as exc:
@@ -177,7 +217,7 @@ def time_window(value, *, max_days=7):
 def window_uses_timezone_default(window):
     """Identify windows whose absolute bounds depend on the environment."""
     return not window.get("timezone") and any(
-        datetime.fromisoformat(window[key].replace("Z", "+00:00")).tzinfo is None
+        parse_window_timestamp(window[key]).tzinfo is None
         for key in ("start", "end")
     )
 
@@ -319,8 +359,15 @@ class OperationWorkflows:
             request: Structured arguments for that operation.
         """
         if operation in DETAIL_SOURCES:
-            return read_details(OperationSources(self), operation, request)
+            api = OperationSources(self)
+            if operation == "quota_details_get" and isinstance(request, dict):
+                name = request.get("nickname")
+                if isinstance(name, str) and quota_internal_name(name):
+                    quota = self._quota_fe(api, {"name": name, "level": "primary"})
+                    request = {**request, "nickname": quota.nickname}
+            return read_details(api, operation, request)
         detail_readers = {
+            "quota_ha_restore_plan": plan_quota_ha_restore,
             "tunnel_detail_get": read_tunnel_detail,
             "storage_trend_get": read_storage_trend,
             "billing_metering_get": read_metering,
@@ -330,7 +377,7 @@ class OperationWorkflows:
         if operation in detail_readers:
             return detail_readers[operation](OperationSources(self), request)
         readers = {
-            "job_runs_list": self._ops_jobs, "job_history_list": self._ops_jobs,
+            "job_runs_list": self._list_job_runs, "job_history_list": self._ops_jobs,
             "job_top_list": self._ops_jobs, "job_snapshot_list": self._ops_job_snapshot, "job_count": self._ops_job_count,
             "job_rule_check": self._ops_job_evidence, "job_execution_evidence_get": self._ops_job_evidence,
             "job_metrics_query": self._ops_metrics, "quota_metrics_query": self._ops_metrics,
@@ -358,7 +405,7 @@ class OperationWorkflows:
         }
         reader = readers.get(operation)
         if reader is None:
-            raise ValidationError("Unknown read-only Ops operation.")
+            raise ValidationError("Unknown read-only operation.")
         return reader(OperationSources(self), operation, request)
 
     def _ops_job_info(self, api, target):
@@ -370,6 +417,46 @@ class OperationWorkflows:
             raise BackendConnectionError("Job evidence did not identify the requested project, region and instance.",
                                          context=origin)
         return result, origin
+
+    def _list_job_runs(self, api, operation, request):
+        fields(request, ("project", "quota", "window", "filters", "page"))
+        if "quota" in request:
+            return self._ops_jobs(api, operation, request)
+        project = short_name(request.get("project"))
+        filters = job_filters(request)
+        if "status" in filters and filters["status"] not in (*JOB_STATUSES, "suspended"):
+            raise ValidationError("Select a supported FE job status.")
+        if filters.get("status") == "submitted":
+            raise FeatureUnavailableError("FE instance listing does not expose an exact submitted-only status.")
+        start, end = time_window(request.get("window"), max_days=None)
+        limit, cursor = page(request.get("page"), default=50)
+        scope_fields = [api.region, self.settings.get("endpoint"), project, start, end, filters, limit]
+        scope = ["fe-job-list", sha256(json.dumps(scope_fields, sort_keys=True).encode()).hexdigest()]
+        token = source_token(cursor, scope)
+        after = None
+        if token is not None:
+            try:
+                stamp, identifier = json.loads(token)
+                if type(stamp) is not int or not start <= stamp < end:
+                    raise ValueError("invalid cursor timestamp")
+                after = (stamp, path_id(identifier))
+            except (ValueError, TypeError) as exc:
+                raise ValidationError("Use the continuation cursor from the same FE job listing.") from exc
+        runs, total, next_key = self.list_job_runs(
+            project=project, start=start, end=end, limit=limit, after=after, filters=filters,
+        )
+        return {
+            "runs": runs, "total": total,
+            "nextCursor": source_cursor(json.dumps(next_key), scope) if next_key is not None else None,
+            "window": request["window"],
+            "windowTimeField": "instance.start_time",
+            "provenance": api.provenance("ListInstances", service="MaxCompute FE"),
+            "coverage": {
+                "basis": "visible-fe-instances", "complete": cursor is None and next_key is None,
+                "retentionVerified": False, "snapshotStable": False,
+            },
+            **({"filters": filters} if filters else {}),
+        }
 
     def _ops_jobs(self, api, operation, request):
         status = job_type = None
@@ -388,26 +475,20 @@ class OperationWorkflows:
             target = None
             project = short_name(request["project"]) if "project" in request else None
             quota = quota_ref(request["quota"]) if "quota" in request else None
-            filters = fields(request["filters"], ("instanceIds", "status", "jobType")) if "filters" in request else {}
-            if "filters" in request and not filters:
-                raise ValidationError("Specify at least one job filter.")
+            filters = job_filters(request)
             ids = filters.get("instanceIds")
-            if "instanceIds" in filters and (not isinstance(ids, list) or not 1 <= len(ids) <= 100):
-                raise ValidationError("An instance filter must contain 1 to 100 exact IDs.")
-            if ids is not None:
-                ids = sorted(source_id(item) for item in ids)
-                if len(ids) != len(set(ids)):
-                    raise ValidationError("Instance filters cannot repeat an ID.")
             if "status" in filters:
                 status = filters["status"]
                 if status not in JOB_STATUSES:
                     raise ValidationError("Select a supported source job status.")
-            if "jobType" in filters:
-                job_type = short_name(filters["jobType"])
+            job_type = filters.get("jobType")
         if (not project and not quota and not principal
                 or top and "scope" in request and (not principal or project or quota)):
             raise ValidationError("Specify a project or compute Quota, or use explicit principal scope for Top jobs.")
         start, end = time_window(request.get("window"))
+        if quota and (quota.get("level") or quota.get("parent") or quota_internal_name(quota["name"])):
+            observed_quota = self._quota_fe(api, quota, project=project)
+            quota = self._quota_nickname(observed_quota)
         signature = None
         if target is not None:
             observed, anchor_origin = self._ops_job_info(api, target)
@@ -514,6 +595,10 @@ class OperationWorkflows:
         if "status" in request and status not in JOB_STATUSES:
             raise ValidationError("Select a supported source job status.")
         start, end = time_window(request.get("window"), max_days=1)
+        if quota and (quota.get("level") or quota_internal_name(quota["name"])):
+            quota = self._quota_nickname(self._quota_fe(api, quota, project=project))
+            if quota.get("parent"):
+                raise ValidationError("The job snapshot source has no verified child-Quota scope.")
         source_start = end - 180
         binding = ["job-snapshot", api.region, project, start, end]
         if quota or status:
@@ -806,23 +891,64 @@ class OperationWorkflows:
             raise FeatureUnavailableError("The authenticated tenant is required for a Quota read without a default project.")
         return str(tenant_id)
 
-    def _quota_fe(self, api, ref, *, project=None):
-        if project is not None:
-            self.describe_project(project)
+    def _read_quota_fe(self, api, name, tenant_id):
         try:
-            tenant_id = self._quota_tenant_id()
-            quota = self.client.get_quota(ref["name"], region_id=api.region,
+            quota = self.client.get_quota(name, region_id=api.region,
                                           **({"tenant_id": tenant_id} if tenant_id else {}))
             quota.reload()
+            return quota
         except MaxCError:
             raise
         except Exception as exc:
             raise translate_odps_error(exc, "get_quota") from exc
-        if (quota.nickname != ref["name"] or quota.region_id != api.region
+
+    def _quota_fe(self, api, ref, *, project=None):
+        if project is not None:
+            self.describe_project(project)
+        tenant_id = self._quota_tenant_id()
+        target = ref["name"]
+        parent = ref.get("parent")
+        lookup = target
+        root = regional = None
+        if parent and (quota_internal_name(target) or quota_internal_name(parent["name"])):
+            root = self._quota_fe(api, {"name": parent["name"], "level": "primary"})
+            canonical_parent = {"name": root.nickname}
+            regional, _, _ = self._regional_quota(api, {"name": target, "parent": canonical_parent})
+            lookup = path_id(regional["nickName"])
+        try:
+            quota = self._read_quota_fe(api, lookup, tenant_id)
+        except NotFoundError:
+            if parent or not quota_internal_name(target):
+                raise
+            # FE's direct path can be nickname-only. Search only the current
+            # caller-visible inventory and require one exact internal name.
+            quotas = self.client.quotas.iterate(region_id=api.region, tenant=tenant_id) if tenant_id else (
+                self.client.list_quotas(region_id=api.region)
+            )
+            visible = list(islice(quotas, 1001))
+            candidates = [item for item in visible if item.name == target and item.region_id == api.region
+                          and (tenant_id is None or str(item.tenant_id or "") == tenant_id)]
+            if len(visible) > 1000 or len(candidates) != 1:
+                raise FeatureUnavailableError(
+                    "The current quota inventory cannot resolve the internal name uniquely; supply the exact nickname or parent."
+                ) from None
+            quota = self._read_quota_fe(api, path_id(candidates[0].nickname), tenant_id)
+        if (not quota_matches(target, quota.nickname, quota.name) or quota.region_id != api.region
                 or tenant_id and str(quota.tenant_id or "") != tenant_id
-                or ref.get("parent") and quota.parent_nickname != ref["parent"]["name"]):
+                or parent and not quota_matches(parent["name"], quota.parent_nickname, quota.parent_name)
+                or root is not None and (quota.parent_id != root.id or quota.id != regional.get("id"))):
             raise BackendConnectionError("The FE did not verify the exact Quota scope.")
+        if ref.get("level") is not None:
+            actual = "secondary" if (quota.parent_id or quota.parent_name or quota.parent_nickname) else "primary"
+            if actual != ref["level"]:
+                raise ValidationError("The supplied Quota level conflicts with the verified Quota identity.")
         return quota
+
+    def _quota_nickname(self, quota):
+        result = {"name": path_id(quota.nickname)}
+        if quota.parent_nickname:
+            result["parent"] = {"name": path_id(quota.parent_nickname)}
+        return result
 
     def _regional_quota(self, api, ref, *, tunnel=False):
         parent = ref.get("parent", ref)["name"]
@@ -834,7 +960,8 @@ class OperationWorkflows:
             raise BackendConnectionError("The source returned a different Quota root.")
         if "parent" in ref:
             children = response_list(result, "subQuotaInfoList", 1000)
-            matched = [child for child in children if child.get("nickName") == ref["name"]]
+            matched = [child for child in children
+                       if quota_matches(ref["name"], child.get("nickName"), child.get("name"))]
             if len(matched) != 1 or matched[0].get("parentId") != result.get("id"):
                 raise BackendConnectionError("The source did not verify the exact child Quota.")
             selected = matched[0]
@@ -847,11 +974,12 @@ class OperationWorkflows:
 
     def _quota_detail(self, api, ref, *, project=None, tunnel=False):
         quota = self._quota_fe(api, ref, project=project)
-        selected, origin, root_name = self._regional_quota(api, ref, tunnel=tunnel)
+        nickname = self._quota_nickname(quota)
+        selected, origin, root_name = self._regional_quota(api, nickname, tunnel=tunnel)
         if (selected.get("id") != quota.id or selected.get("name") != quota.name or
-                quota.nickname != ref["name"] or selected.get("tenantId") != quota.tenant_id):
+                selected.get("nickName") != quota.nickname or selected.get("tenantId") != quota.tenant_id):
             raise BackendConnectionError("The FE and regional sources returned different Quota identities.")
-        return selected, origin, root_name
+        return selected, origin, root_name if tunnel else nickname.get("parent", {}).get("name")
 
     def _ops_quota(self, api, operation, request):
         fields(request, ("kind", "project", "page", "quota", "sections"))
@@ -866,7 +994,11 @@ class OperationWorkflows:
             if sections == ["detail"]:
                 if project is not None:
                     self.describe_project(project)
-                quota, origin, _ = self._regional_quota(api, target)
+                if (target.get("level") or quota_internal_name(target["name"]) or
+                        quota_internal_name(target.get("parent", {}).get("name", ""))):
+                    quota, origin, _ = self._quota_detail(api, target)
+                else:
+                    quota, origin, _ = self._regional_quota(api, target)
                 detail_fields = (
                     "nickName", "id", "name", "type", "status", "regionId", "parentId",
                     "billingPolicy", "parameter", "cluster", "scheduleInfo",
@@ -1033,7 +1165,7 @@ class OperationWorkflows:
                 "provenance": api.provenance(action, envelope.get("requestId"), service=envelope.get("_provider", "MaxCompute"))}
 
     def _ops_project_audit(self, api, _operation, request):
-        fields(request, ("projects", "dimensions"))
+        fields(request, ("projects", "dimensions", "actionTrailWindow"))
         projects = request.get("projects")
         if not isinstance(projects, list) or not 1 <= len(projects) <= 10:
             raise ValidationError("Supply 1 to 10 explicit project names.")
@@ -1042,9 +1174,14 @@ class OperationWorkflows:
             raise ValidationError("Project names must be distinct.")
         dimensions = request.get("dimensions", list(AUDIT_DIMENSIONS[:-1]))
         if (not isinstance(dimensions, list) or not dimensions
-                or any(item not in AUDIT_DIMENSIONS for item in dimensions)
+                or any(item not in (*AUDIT_DIMENSIONS, "actionTrail") for item in dimensions)
                 or len(set(dimensions)) != len(dimensions)):
             raise ValidationError("Select distinct project audit dimensions.")
+        window = None
+        if "actionTrail" in dimensions:
+            window = audit_window(request.get("actionTrailWindow"))
+        elif "actionTrailWindow" in request:
+            raise ValidationError("Select the actionTrail audit dimension to supply an event window.")
 
         def attempt(read):
             try:
@@ -1077,6 +1214,30 @@ class OperationWorkflows:
                 status = "completed" if all(item["status"] == "completed" for item in rows.values()) else "partial"
                 return {"status": status, "roles": rows}
 
+            def actiontrail_events():
+                snapshot = self.describe_project(project)
+                actual_region = snapshot.get("region")
+                if not isinstance(actual_region, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", actual_region):
+                    actual_region = None
+                created = instant(snapshot.get("creation_time"))
+                if snapshot.get("name") != project:
+                    reason = "PROJECT_SCOPE_UNVERIFIED"
+                    actual_region = None
+                elif actual_region is None:
+                    reason = "PROJECT_REGION_UNKNOWN"
+                elif actual_region != api.region:
+                    reason = "PROJECT_REGION_MISMATCH"
+                elif created is None:
+                    reason = "PROJECT_CREATION_TIME_UNKNOWN"
+                elif created > window[0]:
+                    reason = "PROJECT_AUDIT_WINDOW_OUTSIDE_LIFETIME"
+                else:
+                    return read_project_events(self.client.account, api.region, project, window)
+                return {
+                    "status": "skipped", "code": reason,
+                    "scope": {"project": project, "region": api.region, "projectRegion": actual_region},
+                }
+
             roles = None
             entries = {}
             for dimension in dimensions:
@@ -1088,6 +1249,8 @@ class OperationWorkflows:
                     value = privileged_members(roles)
                 elif dimension == "trusted":
                     value = attempt(lambda: self._ops_trusted_projects(api, None, {"project": project}))
+                elif dimension == "actionTrail":
+                    value = attempt(actiontrail_events)
                 elif dimension == "users":
                     value = attempt(lambda: inventory("ListProjectUsers", "/users", "users"))
                 else:
@@ -1170,6 +1333,8 @@ class OperationWorkflows:
             if request.get("scope") not in (None, "principal") or bool(request.get("scope")) == bool(project or quota):
                 raise ValidationError("Select explicit principal scope or a project/Quota target.")
             choices = set(JOB_METRICS)
+            if quota and (quota.get("level") or quota.get("parent") or quota_internal_name(quota["name"])):
+                quota = self._quota_nickname(self._quota_fe(api, quota, project=project))
         else:
             if quota is None:
                 raise ValidationError("Select an exact Quota.")
@@ -1192,6 +1357,10 @@ class OperationWorkflows:
                     shared_tenant = str(tenant_id)
             else:
                 exact, _, root_name = self._quota_detail(api, quota, project=project, tunnel=tunnel)
+                if not tunnel and "nickName" in exact:
+                    quota = {"name": path_id(exact["nickName"])}
+                    if root_name is not None:
+                        quota["parent"] = {"name": path_id(root_name)}
         selected = request.get("metrics")
         if (not isinstance(selected, list) or not 1 <= len(selected) <= 8 or
                 not all(isinstance(item, str) for item in selected) or len(set(selected)) != len(selected)

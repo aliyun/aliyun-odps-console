@@ -333,8 +333,6 @@ default_format: json
 state_dir: .maxc/state
 backend:
   type: auto
-allowed_operations:
-  - SELECT
 auth:
   access_id: TESTACCESS1234
   secret_access_key: TESTSECRET1234
@@ -383,8 +381,6 @@ default_format: json
 state_dir: .maxc/state
 backend:
   type: auto
-allowed_operations:
-  - SELECT
 """.strip()
         + "\n",
         encoding="utf-8",
@@ -407,6 +403,85 @@ allowed_operations:
     )
 
 
+@pytest.mark.parametrize(
+    ("source", "probe_status", "expected_status"),
+    [
+        ("env", 200, "verified"),
+        ("config", 200, "verified"),
+        ("env", 403, "failed"),
+        ("env", 302, "failed"),
+        ("missing_token", None, "missing_configuration"),
+        ("missing_endpoint", None, "configuration_only"),
+    ],
+)
+def test_auth_whoami_with_sts_and_no_project(
+    tmp_path, monkeypatch, source, probe_status, expected_status,
+):
+    from odps import ODPS
+    from requests import Response, Session
+
+    clear_odps_env(monkeypatch)
+    isolate_home(monkeypatch, tmp_path)
+    endpoint = "https://odps.example.test/api"
+    config = {"state_dir": str(tmp_path / "state"), "telemetry": {"enabled": False}}
+    credentials = {
+        "access_id": "test-session-access-id",
+        "secret_access_key": "test-session-secret",
+        "security_token": "test-session-token",
+    }
+    if source in {"config", "missing_token"}:
+        config["auth"] = {"provider": "sts_token", "endpoint": endpoint, **credentials}
+        if source == "missing_token":
+            del config["auth"]["security_token"]
+    else:
+        monkeypatch.setenv("ODPS_ACCESS_ID", credentials["access_id"])
+        monkeypatch.setenv("ODPS_ACCESS_KEY", credentials["secret_access_key"])
+        monkeypatch.setenv("ODPS_STS_TOKEN", credentials["security_token"])
+        if source != "missing_endpoint":
+            monkeypatch.setenv("ODPS_ENDPOINT", endpoint)
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    calls = []
+
+    def send(session, request, *, allow_redirects, **transport):
+        calls.append(request.url)
+        assert probe_status is not None
+        assert request.method == "GET"
+        assert request.headers.get("Authorization")
+        assert request.headers["authorization-sts-token"] == credentials["security_token"]
+        assert allow_redirects is False
+        assert transport["stream"] is True
+        response = Response()
+        response.status_code = probe_status
+        response._content = b""
+        response._content_consumed = True
+        return response
+
+    def reject_project_client(*args, **kwargs):
+        pytest.fail("Projectless identity verification must not create an ODPS project client.")
+
+    monkeypatch.setattr(ODPS, "__init__", reject_project_client)
+    monkeypatch.setattr(Session, "send", send)
+    code, payload, stderr = run_json_command(tmp_path, config_path, ["auth", "whoami", "--json"])
+
+    assert code == 0, stderr
+    identity = payload["data"]["identity"]
+    assert identity["validation_status"] == expected_status
+    assert identity["configured"] is (source != "missing_token")
+    assert identity["authenticated"] is (probe_status == 200)
+    assert not identity["project"]
+    assert identity["project_owner"] is None
+    assert calls == ([f"{endpoint}/projects?maxitems=1"] if probe_status else [])
+    if probe_status == 200:
+        assert identity["auth_type"] == "sts_token"
+        assert identity["validation_source"] == "ListProjects"
+        assert identity["principal_masked"] == "test***s-id"
+        assert "auth.login" not in payload["agent_hints"].get("action_ids", [])
+    if source == "missing_token":
+        assert any("security_token" in warning for warning in payload["agent_hints"]["warnings"])
+    assert all(value not in json.dumps(payload) for value in credentials.values())
+
+
 def test_auth_whoami_marks_configured_but_unverified_when_remote_check_fails(
     tmp_path: 'Path',
     monkeypatch,
@@ -423,8 +498,6 @@ def test_auth_whoami_marks_configured_but_unverified_when_remote_check_fails(
 default_project: demo_project
 default_format: json
 state_dir: .maxc/state
-allowed_operations:
-  - SELECT
 auth:
   access_id: TESTACCESS1234
   secret_access_key: TESTSECRET1234
@@ -911,8 +984,6 @@ def test_session_show_and_agent_context_work_without_auth(tmp_path: 'Path', monk
 default_project: demo
 default_format: json
 state_dir: .maxc/state
-allowed_operations:
-  - SELECT
 """.strip()
         + "\n",
         encoding="utf-8",
@@ -949,8 +1020,6 @@ def test_cache_status_works_without_auth(tmp_path: 'Path', monkeypatch) -> 'None
 default_project: demo
 default_format: json
 state_dir: .maxc/state
-allowed_operations:
-  - SELECT
 """.strip()
         + "\n",
         encoding="utf-8",
@@ -978,8 +1047,6 @@ def test_session_set_without_values_returns_standard_failure_envelope(tmp_path: 
 default_project: demo
 default_format: json
 state_dir: .maxc/state
-allowed_operations:
-  - SELECT
 """.strip()
         + "\n",
         encoding="utf-8",
@@ -1081,8 +1148,7 @@ def test_session_show_data_includes_config_sources(tmp_path: 'Path', monkeypatch
     config_path.write_text(
         "default_project: demo\n"
         "default_format: json\n"
-        "state_dir: .maxc/state\n"
-        "allowed_operations:\n  - SELECT\n",
+        "state_dir: .maxc/state\n",
         encoding="utf-8",
     )
 
@@ -1109,8 +1175,7 @@ def test_session_set_warns_when_project_differs_from_auth_project(tmp_path: 'Pat
         "  endpoint: http://service.cn.maxcompute.aliyun.com/api\n"
         "  external:\n"
         "    process_command: 'ncs create credential odpsuser --employee-id 123456 -o template -t odpscmd'\n"
-        "default_project: ext_project\n"
-        "allowed_operations:\n  - SELECT\n",
+        "default_project: ext_project\n",
         encoding="utf-8",
     )
 
@@ -1316,8 +1381,7 @@ def test_session_set_writes_to_selected_config(tmp_path: 'Path', monkeypatch, so
     config_path.write_text(
         "default_project: demo\n"
         "default_format: json\n"
-        "state_dir: .maxc/state\n"
-        "allowed_operations:\n  - SELECT\n",
+        "state_dir: .maxc/state\n",
         encoding="utf-8",
     )
     if source == "flag":
@@ -1364,8 +1428,7 @@ def test_session_set_warns_when_project_config_shadows(tmp_path: 'Path', monkeyp
     (cwd_maxc / "config.yaml").write_text(
         "default_project: project_level_proj\n"
         "default_format: json\n"
-        "state_dir: .maxc/state\n"
-        "allowed_operations:\n  - SELECT\n",
+        "state_dir: .maxc/state\n",
         encoding="utf-8",
     )
 
@@ -1452,8 +1515,7 @@ def test_session_show_does_not_expose_override_path(tmp_path: 'Path', monkeypatc
     config_path.write_text(
         "default_project: demo\n"
         "default_format: json\n"
-        "state_dir: .maxc/state\n"
-        "allowed_operations:\n  - SELECT\n",
+        "state_dir: .maxc/state\n",
         encoding="utf-8",
     )
 
@@ -1477,8 +1539,7 @@ def test_session_unset_removes_keys_from_global_config(tmp_path: 'Path', monkeyp
         "default_project: to_remove\n"
         "default_schema: also_to_remove\n"
         "default_format: json\n"
-        "state_dir: .maxc/state\n"
-        "allowed_operations:\n  - SELECT\n",
+        "state_dir: .maxc/state\n",
         encoding="utf-8",
     )
 
@@ -2747,7 +2808,7 @@ def test_bare_maxc_no_auth_tty_redirects_to_login(tmp_path: 'Path', monkeypatch)
              "backend": "odps", "auth_type": "access_key", "identity_source": "config_file",
              "principal_display": "AK", "principal_masked": "AK",
              "project": auth.project, "region": auth.region_name, "endpoint": auth.endpoint,
-             "project_owner": None, "allowed_operations": [],
+             "project_owner": None,
              "saved": True, "validated": True},
             [],
         ),
@@ -2866,7 +2927,7 @@ def test_query_no_auth_tty_redirects_then_runs(tmp_path: 'Path', monkeypatch) ->
              "backend": "odps", "auth_type": "access_key", "identity_source": "config_file",
              "principal_display": "AK", "principal_masked": "AK",
              "project": auth.project, "region": auth.region_name, "endpoint": auth.endpoint,
-             "project_owner": None, "allowed_operations": [],
+             "project_owner": None,
              "saved": True, "validated": True},
             [],
         ),

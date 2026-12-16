@@ -25,10 +25,16 @@ def register(subparsers):
         child = _add_ops_command(children, name, f"quota.{name}", operation, summary)
         child.add_argument("--project", help="MaxCompute project used as the Quota lookup scope")
         if name == "get":
-            child.add_argument("--name", help="Exact compute Quota nickname")
-            child.add_argument("--parent", help="Exact parent Quota nickname")
+            child.add_argument("--name", help="Exact compute Quota nickname or internal name")
+            child.add_argument("--parent", help="Exact parent Quota nickname or internal name")
     _add_ops_command(children, "metrics", "quota.metrics", "quota_metrics_query",
              "Read CPU and memory metrics for an exact compute Quota")
+
+    restore = _make_parser(children, "ha-restore", "quota.ha-restore",
+                           help="Plan an exact Standard to HA Quota restore")
+    restore_commands = _add_required_subparsers(restore, dest="quota_restore_command")
+    _add_ops_command(restore_commands, "plan", "quota.ha-restore.plan", "quota_ha_restore_plan",
+                     "Compare two exact primary Quotas and return the next reviewed restore step")
 
     from .quota_analysis import register_analysis
 

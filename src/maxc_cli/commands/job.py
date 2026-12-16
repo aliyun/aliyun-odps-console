@@ -211,13 +211,13 @@ def register(subparsers):
         "project": "my_proj", "window": {"start": "2026-01-01T00:00:00+08:00", "end": "2026-01-02T00:00:00+08:00"},
         "page": {"limit": 5},
     })
-    job_list.add_argument("--start", help="Start of source operations window (RFC 3339)")
-    job_list.add_argument("--end", help="Exclusive end of source operations window (RFC 3339)")
-    job_list.add_argument("--quota", help="Exact compute Quota nickname")
-    job_list.add_argument("--anchor-instance", help="Read same-signature jobs for this exact instance")
+    job_list.add_argument("--start", help="Start of the job window (RFC 3339; project lists use the ODPS front end)")
+    job_list.add_argument("--end", help="Exclusive end of the job window (RFC 3339)")
+    job_list.add_argument("--quota", help="List jobs by exact compute Quota nickname using the observation index")
+    job_list.add_argument("--anchor-instance", help="Read same-signature jobs for this exact instance using the observation index")
     job_list.add_argument("--instance-id", action="append", help="Filter by an exact instance ID. Repeat to select more than one")
-    job_list.add_argument("--status", help="Filter by source job status (submitted/running/terminated/failed/cancelled)")
-    job_list.add_argument("--job-type", help="Filter by exact source job type, for example SQL")
+    job_list.add_argument("--status", help="Filter by job status; submitted is available only for observation-index lists")
+    job_list.add_argument("--job-type", help="Filter by exact native task type or observation-index job type, for example SQL")
     job_list.add_argument("--cursor", help="Continuation from the same source window")
     job_list.set_defaults(handler=_handle_job_list)
     for name, operation, summary in (
@@ -460,8 +460,6 @@ def _handle_job_list(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> 
     if request is not None:
         if args.project or flags:
             raise ValidationError("Use either the source job request or command-line scope flags.")
-        operation = "job_history_list" if "anchor" in request else "job_runs_list"
-        envelope = app.ops_read("job.list", operation, request)
     elif flags:
         request = {"window": {"start": args.start, "end": args.end}, "page": {"limit": args.limit}}
         if args.cursor:
@@ -480,10 +478,17 @@ def _handle_job_list(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> 
                        ("status", args.status), ("jobType", args.job_type)) if value}
             if filters:
                 request["filters"] = filters
-        operation = "job_history_list" if args.anchor_instance else "job_runs_list"
-        envelope = app.ops_read("job.list", operation, request)
-    else:
+    if request is None:
         envelope = app.list_jobs(limit=args.limit, project=args.project)
+    else:
+        operation = "job_history_list" if "anchor" in request else "job_runs_list"
+        envelope = app.ops_read("job.list", operation, request)
+        if "quota" in request or "anchor" in request:
+            envelope.agent_hints = envelope.agent_hints or AgentHints()
+            envelope.agent_hints.warnings.append(
+                "This query uses the MaxCompute observation index (ListJobInfos) for Quota or "
+                "same-signature history. Its totals and empty pages describe the index's coverage only.",
+            )
     _emit_envelope(envelope, args=args, stdout=stdout, default_format="json")
 
 

@@ -32,7 +32,7 @@ SUPPORTED_PROTOCOL_VERSIONS = ("2025-03-26", "2024-11-05")
 _SERVER_INFO = {"name": "maxc-mcp-serve", "version": "0"}
 
 _INSTRUCTIONS = (
-    "Bridged by `maxc mcp serve` using the caller's existing MaxCompute credentials. "
+    "Bridged by `maxc agent mcp serve` using the caller's existing MaxCompute credentials. "
     "Tool results are the hosted service's structuredContent passed through unchanged, "
     "so fields added server-side appear without a CLI change. Several tools are billed "
     "per model call and several mutate data; honour each tool's readOnlyHint and "
@@ -261,7 +261,7 @@ def warn_exposure(
     disclosure, not enforcement: the gate is the annotations the client receives.
     """
     lines = [
-        f"maxc mcp serve: bridging {tool_count} MaxCompute MCP tools over stdio.",
+        f"maxc agent mcp serve: bridging {tool_count} MaxCompute MCP tools over stdio.",
         f"  identity   : credentials resolved by maxc (project={project or 'unset'},"
         f" region={region or 'unset'})",
         f"  endpoint   : {endpoint}",

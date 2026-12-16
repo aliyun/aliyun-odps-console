@@ -2,9 +2,14 @@
 
 import json
 import os
+import subprocess
+import sys
+from datetime import datetime, timezone
+from email.utils import format_datetime
 from io import StringIO
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -13,6 +18,7 @@ pytestmark = pytest.mark.unit
 from maxc_cli.app import MaxCApp
 from maxc_cli.cli import run
 from maxc_cli.exceptions import BackendConnectionError, ValidationError
+from scripts.release_e2e.services import WireHandler, server
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -44,6 +50,94 @@ def run_cmd(tmp_path: Path, argv: list[str]) -> tuple[int, dict, str]:
     except json.JSONDecodeError:
         data = {}
     return code, data, stderr.getvalue()
+
+
+@pytest.mark.parametrize("days", [1, 8])
+def test_windowed_job_list_reads_fe_and_continues_within_the_same_window(tmp_path, days):
+    start = 1796634000
+    end = start + days * 86400
+    calls = []
+
+    def instance(job_id, timestamp):
+        stamp = format_datetime(datetime.fromtimestamp(timestamp, tz=timezone.utc), usegmt=True)
+        return (
+            f"<Instance><Name>{job_id}</Name><StartTime>{stamp}</StartTime>"
+            "<Status>Running</Status><Owner>fixture-user</Owner></Instance>"
+        )
+
+    class Instances(WireHandler):
+        def do_GET(self):
+            request = urlsplit(self.path)
+            params = parse_qs(request.query)
+            calls.append((request.path, params))
+            if request.path != "/api/projects/bird/instances":
+                self.respond({"Code": "NoSuchObject"}, status=404)
+                return
+            if params.get("marker"):
+                rows = instance("job-c", end - 1) + instance("at-end", end)
+                self.xml(f"<Instances>{rows}</Instances>")
+            else:
+                rows = instance("before", start - 1) + instance("job-a", start) + instance("job-b", end - 1)
+                self.xml(f"<Instances><Marker>next</Marker>{rows}</Instances>")
+
+    project_root = Path(__file__).resolve().parents[1]
+    config_path = tmp_path / "maxc.json"
+    with server(Instances) as endpoint:
+        config_path.write_text(json.dumps({
+            "mode": "internal",
+            "default_region": "cn-shanghai",
+            "state_dir": str(tmp_path / "state"),
+            "auth": {
+                "provider": "access_key", "access_id": "fixture-id", "secret_access_key": "fixture-secret",
+                "endpoint": f"{endpoint}/api",
+            },
+        }), encoding="utf-8")
+        env = {
+            **{key: value for key, value in os.environ.items()
+               if not key.startswith(("ALIBABA", "ODPS", "MAXCOMPUTE", "MAXC_"))},
+            "PYTHONPATH": str(project_root / "src"), "NO_PROXY": "127.0.0.1",
+            "MAXCOMPUTE_OPENAPI_ENDPOINT": urlsplit(endpoint).netloc,
+        }
+        argv = [sys.executable, "-m", "maxc_cli", "--config", str(config_path), "job", "list"]
+        window = [datetime.fromtimestamp(value, tz=timezone.utc).isoformat() for value in (start, end)]
+        args = ["--project", "bird", "--start", window[0], "--end", window[1], "--limit", "2", "--json"]
+
+        def invoke(*extra, payload=None, expected_exit=0):
+            result = subprocess.run(
+                [*argv, *extra], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=15,
+                input=json.dumps(payload) if payload is not None else None,
+            )
+            assert result.returncode == expected_exit, (result.stdout, result.stderr)
+            return json.loads(result.stdout)
+
+        first = invoke(*args)["data"]
+        assert first["provenance"]["provider"] == "MaxCompute FE"
+        assert first["windowTimeField"] == "instance.start_time"
+        assert [row["jobRef"]["instanceId"] for row in first["runs"]] == ["job-c", "job-b"]
+        assert first["total"] == 3
+        continuation = {
+            "project": "bird", "window": {"start": window[0], "end": window[1]},
+            "page": {"limit": 2, "cursor": first["nextCursor"]},
+        }
+        second = invoke("--stdin", "--json", payload=continuation)["data"]
+        assert [row["jobRef"]["instanceId"] for row in second["runs"]] == ["job-a"]
+        assert second["total"] == 3
+        assert second["nextCursor"] is None
+        if days == 1:
+            rejected = invoke("--stdin", "--json", payload={
+                **continuation, "filters": {"status": "running"},
+            }, expected_exit=1)
+            assert rejected["error"]["code"] == "VALIDATION_ERROR"
+            filtered = invoke(*args, "--status", "running", "--instance-id", "job-b")["data"]
+            assert [row["jobRef"]["instanceId"] for row in filtered["runs"]] == ["job-b"]
+            assert filtered["coverage"]["complete"] is True
+
+    listings = [params for path, params in calls if path == "/api/projects/bird/instances"]
+    assert len(listings) == (6 if days == 1 else 4)
+    assert all(params["daterange"] == [f"{start}:{end}"] for params in listings)
+    if days == 1:
+        assert all(params["status"] == ["Running"] for params in listings[-2:])
+    assert all(path in {"/api/logview/host", "/api/projects/bird/instances"} for path, _ in calls)
 
 
 # ---------------------------------------------------------------------------

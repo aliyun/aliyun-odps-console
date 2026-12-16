@@ -138,6 +138,25 @@ def register(subparsers):
     meta_freshness.add_argument("--json", action="store_true", help="Output as JSON envelope")
     meta_freshness.set_defaults(handler=_handle_meta_freshness)
 
+    lineage = _make_parser(meta_subparsers, "lineage", "meta.lineage",
+                           help="Read one page of upstream or downstream tables from DataWorks.")
+    lineage.add_argument("--direction", choices=("up", "down"), required=True, help="Read upstream or downstream tables")
+    outputs = _make_parser(meta_subparsers, "outputs", "meta.outputs",
+                           help="Read DataWorks table output history for a date range, without reading rows.")
+    outputs.add_argument("--start-date", required=True, help="Start date (YYYY-MM-DD)")
+    outputs.add_argument("--end-date", required=True, help="End date (YYYY-MM-DD)")
+    outputs.add_argument("--task-id", help="Filter by DataWorks scheduling task ID")
+    for parser, target in ((lineage, "dataworks_table_lineage"), (outputs, "dataworks_table_outputs")):
+        parser.add_argument("table_name", nargs="?", metavar="[table_name]", help="Two-tier MaxCompute table name or project.table")
+        parser.add_argument("--project", help="MaxCompute project for the table name")
+        parser.add_argument("--table-guid", help="Exact ODPS table GUID from DataWorks, instead of a name and project")
+        parser.add_argument("--limit", type=positive_int, default=10, help="Page size (1-100, default 10)")
+        parser.add_argument("--cursor", help="Use the next_cursor from the same query, region and page size")
+        parser.add_argument("--json", action="store_true", help="Emit the v2 JSON envelope")
+        parser.set_defaults(handler=_handle_dataworks_table, maxc_contract=CommandContract(
+            effects=lambda target=target: [_manifest_effect("remote", "read", target)],
+        ))
+
     meta_partitions = _make_parser(meta_subparsers, "partitions", "meta.partitions", help="List partitions")
     meta_partitions.add_argument("table_name", help="Table name (schema.table or table)")
     meta_partitions.add_argument("--schema", help="Schema name (overrides session default)")
@@ -423,6 +442,16 @@ def _handle_meta_latest_partition(app: MaxCApp, args: argparse.Namespace, stdout
         project=args.project,
         schema=getattr(args, "schema", None),
     )
+    _emit_envelope(envelope, args=args, stdout=stdout, default_format="json")
+
+
+def _handle_dataworks_table(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> None:
+    scope = dict(table=args.table_name, project=args.project, guid=args.table_guid,
+                 limit=args.limit, cursor=args.cursor)
+    if hasattr(args, "direction"):
+        envelope = app.table_lineage(direction=args.direction, **scope)
+    else:
+        envelope = app.table_outputs(start=args.start_date, end=args.end_date, task_id=args.task_id, **scope)
     _emit_envelope(envelope, args=args, stdout=stdout, default_format="json")
 
 
