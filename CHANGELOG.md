@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.12.1] — 2026-12-21
+
+### Fixed
+- Accept repeated `--table` arguments in the CLI entry point for `catalog table describe` and `catalog table freshness`. Use `catalog table describe --target-project NAME` to read properties for one or more exact projects without preparing a request document.
+
 ## [0.12.0] — 2026-12-21
 
 ### Changed
