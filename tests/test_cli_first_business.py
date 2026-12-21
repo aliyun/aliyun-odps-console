@@ -1273,6 +1273,24 @@ def test_ops_source_availability_keeps_its_error_context(monkeypatch, action, me
     assert error.value.context == context
 
 
+def test_quota_duplicate_is_an_explicit_rejection_with_the_source_code(monkeypatch):
+    backend = SimpleNamespace(
+        settings={"region_name": "cn-shanghai"},
+        client=SimpleNamespace(account=SimpleNamespace(access_id="fixture", secret_access_key="fixture")),
+    )
+    failure = RuntimeError("duplicate")
+    failure.status_code, failure.code = 400, "QUOTA_PLAN_DUPLICATE"
+    failure.data = {"RequestId": "fixture-id"}
+    sdk = Mock()
+    sdk.return_value.call_api.side_effect = failure
+    monkeypatch.setattr("alibabacloud_tea_openapi.client.Client", sdk)
+    with pytest.raises(ValidationError, match="QUOTA_PLAN_DUPLICATE") as error:
+        OperationSources(backend)._request("CreateQuotaPlan", "/plans", method="POST", write=True)
+    assert error.value.context["requestId"] == "fixture-id"
+    assert error.value.context["sourceCode"] == "QUOTA_PLAN_DUPLICATE"
+    assert sdk.return_value.call_api.call_count == 1
+
+
 @pytest.mark.parametrize(("body", "expected_id", "code"), [
     ({"success": False, "requestId": "body-id", "errorCode": "OBJECT_NOT_EXIST"}, "body-id", "OBJECT_NOT_EXIST"),
     ({"success": False}, "header-id", None),

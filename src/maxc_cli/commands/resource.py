@@ -91,6 +91,10 @@ def _handle_ops_write(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) ->
         if fields is not None:
             raise ValidationError("Keep the combined arguments within 96 KiB of UTF-8 data.") from exc
         raise ValidationError("Supply a single JSON object of at most 96 KiB.") from exc
+    if fields is not None and command in {"quota.plan.create", "quota.plan.update"}:
+        from ..workflows.operation_writes import complete_quota_plan
+
+        request = complete_quota_plan(app.backend, command, request)
     envelope = app.ops_write(args.resolved_command, request)
     _emit_envelope(envelope, args=args, stdout=stdout, default_format="json")
 

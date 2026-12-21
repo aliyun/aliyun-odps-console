@@ -98,6 +98,12 @@ class SignedOpenAPI:
                             context={**context, "feature": "AI_TUNNING", "reason": "tenant_feature_switch_missing"},
                         ) from exc
                 raise NotFoundError("The requested source resource was not found.", context=context) from exc
+            if str(status) == "400" and action in {"CreateQuotaPlan", "UpdateQuotaPlan"} and code == "QUOTA_PLAN_DUPLICATE":
+                raise ValidationError(
+                    "OpenAPI rejected the Quota plan: QUOTA_PLAN_DUPLICATE.",
+                    suggestion="Use quota plan list to check existing names and allocations before submitting changes.",
+                    context=context,
+                ) from exc
             if not write and str(status) == "400" and (
                 code in ("QUOTA_PLAN_SCHEMA_INVALID", "QUOTA_UNKNOWN_NICKNAME")
                 or (action == "GetQuotaSchedule" and code == "ILLEGAL_REQUEST")

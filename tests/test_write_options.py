@@ -8,7 +8,7 @@ import subprocess
 import sys
 from io import StringIO
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -58,7 +58,9 @@ def dispatch(args):
     app = Mock()
     for fn in (app.ops_write, app.native_create, app.native_project):
         fn.return_value = Envelope(command=args.resolved_command, status="success")
-    args.handler(app, args, StringIO())
+    # Check flag mapping before the snapshot read covered by test_quota_plan_flags.
+    with patch("maxc_cli.workflows.operation_writes.complete_quota_plan", lambda backend, command, body: body):
+        args.handler(app, args, StringIO())
     return app
 
 

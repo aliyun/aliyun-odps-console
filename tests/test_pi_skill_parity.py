@@ -197,3 +197,18 @@ def test_fe_root_quota_sentinel_does_not_become_a_regional_parent(parent_id):
     assert backend._quota_nickname(root)["parent"] == {"name": "NONE"}
     with pytest.raises(ValidationError, match="level"):
         backend._quota_fe(api, ref)
+
+
+@pytest.mark.parametrize("payload", [[], [{"type": "once", "plan": "night"}], {"schedules": []}])
+def test_quota_schedule_response_is_normalized_only_for_schedules(payload):
+    from maxc_cli.exceptions import BackendConnectionError
+    from maxc_cli.workflows.operation_sources import OperationSources
+
+    api = OperationSources(SimpleNamespace(settings={"region_name": "cn-shanghai"}))
+    api.read = Mock(return_value={"data": payload, "requestId": "source-receipt"})
+    actual, receipt = api.maxcompute("GetQuotaSchedule", "/schedule")
+    assert actual == ({"schedules": payload} if isinstance(payload, list) else payload)
+    assert receipt["requestId"] == "source-receipt"
+    if isinstance(payload, list):
+        with pytest.raises(BackendConnectionError):
+            api.maxcompute("GetQuotaPlan", "/plan")

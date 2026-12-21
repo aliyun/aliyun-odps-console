@@ -121,6 +121,8 @@ class OperationSources:
         envelope = self.read(action, path, **options)
         data = envelope.get("data")
         origin = self.provenance(action, envelope.get("requestId"), service=envelope.get("_provider", "MaxCompute"))
+        if action == "GetQuotaSchedule" and isinstance(data, list):
+            data = {"schedules": data}
         if data is None and not_found_if_empty:
             raise NotFoundError("The source has no record for the exact job.", context=origin)
         if not isinstance(data, dict):

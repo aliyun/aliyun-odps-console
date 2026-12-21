@@ -174,7 +174,7 @@ def pop_proxy(root, certificate):
                          "parameter": {"minCU": 8, "maxCU": 8}}
                 plan = {"name": "Default", "quota": {**root, "subQuotaInfoList": [child]}}
                 data = {"QueryQuota": root, "GetEffectivePlan": plan, "ListQuotasPlans": {"planList": [plan]},
-                        "GetQuotaSchedule": {"schedules": []}}[action]
+                        "GetQuotaSchedule": []}[action]
             elif action == "QueryQuota":
                 data = {"nickName": "analytics", "name": "analytics", "id": "10001", "tenantId": "123456",
                         "type": "FUXI_OFFLINE", "regionId": "cn-shanghai"}

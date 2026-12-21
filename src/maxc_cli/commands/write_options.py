@@ -103,13 +103,13 @@ _LIFECYCLE = tuple(
 )
 _PLAN_FIELDS = (
     _QUOTA, _PLAN,
-    Field("quota-type", "Parent Quota type, e.g. FUXI_OFFLINE", "type"),
-    Field("quota-id", "Parent Quota ID", "id"),
-    Field("version", "Current Quota version"),
+    Field("quota-type", "Require this parent Quota type, e.g. FUXI_OFFLINE", "type"),
+    Field("quota-id", "Require this parent Quota ID", "id"),
+    Field("version", "Require this parent Quota version"),
     Field("min-cu", "Minimum compute units (>= 0)", integer=True),
     Field("max-cu", "Maximum compute units (>= minimum)", integer=True),
     Field("adhoc-cu", "Ad hoc compute units (>= 0)", integer=True),
-    Field("child", "Child allocation, e.g. etl FUXI_OFFLINE 0 10", repeat=True, nargs=4,
+    Field("child", "Existing child allocation, e.g. etl FUXI_OFFLINE 0 10", repeat=True, nargs=4,
           metavar="NICKNAME TYPE MIN_CU MAX_CU"),
 )
 _RULE_FIELDS = (
@@ -290,15 +290,21 @@ _NOTES = {
     "meta.table.update-lifecycle": "Supply at least one age threshold in whole days (0 to 2147483647).",
     "meta.table.set-storage-tier": "Apply one tier to up to 200 tables. Without --partition, change each whole table.",
     "meta.network-link.create": "Creates a PASSTHROUGH network link in the configured region.",
-    "quota.plan.create": "Include all child allocations with --child. Use whole CU values with 0 <= minimum <= maximum.",
-    "quota.plan.update": "Replace the plan. Include all child allocations with --child, including unchanged children.",
+    "quota.plan.create": "Named arguments copy the Default plan, then apply your allocation changes.\n"
+                         "Inspect it first with maxc quota plan get --quota analytics --plan Default.\n"
+                         "Omitted settings and children stay unchanged. Creating a plan does not activate it.\n"
+                         "Choose a new name and a distinct allocation. Compare with quota plan list before creating.",
+    "quota.plan.update": "Named arguments read the selected plan and replace only the allocations you specify.\n"
+                         "Inspect it first with maxc quota plan get --quota analytics --plan day.\n"
+                         "Omitted settings and children stay unchanged. Updating a plan does not activate it.",
     "quota.routing-rule.create": "Use --quota with a Quota path, e.g. 'parent#child'. Supply the matching conditions.",
     "quota.routing-rule.update": "Replace the rule. Include all conditions to keep. Use the exact Quota path.",
     "quota.routing-rule.delete": "Use --quota with the exact Quota path, e.g. 'parent#child'.",
     "quota.schedule.update": "Replace the whole schedule. Include every daily switch to keep, and at most one --once.\n"
                              "Use --clear alone to remove the schedule. Duplicate triggers are rejected.",
     "quota.sub-quota.batch-update": "Use --create, --update or --delete. Each child may appear once (up to 1000 children).\n"
-                                    "Use the child's Quota type and whole CU values with 0 <= minimum <= maximum.",
+                                    "Use the child's Quota type and whole CU values with 0 <= minimum <= maximum.\n"
+                                    "New children start with zero minimum, maximum and reserved elastic CU.",
     "schedule.create": "Set at least one task field. The example creates a MaxAgent-Ops task with automatic runs disabled.",
     "schedule.update": "Set at least one task field in addition to --task-id.",
     "schedule.trigger": "Run the selected MaxAgent-Ops task immediately. This can incur charges.",
@@ -430,6 +436,9 @@ def _quota_request(command, data):
             {"action": action, "quota": {"nick_name": entry} if action == "delete" else _child(entry)}
             for action, entries in data.items() for entry in entries
         ]
+        for item in request["actions"]:
+            if item["action"] == "create":
+                item["quota"]["parameter"].update(elastic_min_cu=0, elastic_max_cu=0, elastic_reserved_cu=0)
     return request
 
 
