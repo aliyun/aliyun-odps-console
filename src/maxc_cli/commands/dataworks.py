@@ -52,6 +52,7 @@ def register(subparsers):
 
     workspace = _group(children, "workspace")
     spaces = workspace("list", "List a member's workspaces internally or tenant workspaces on public cloud.")
+    spaces.description = "Use --tenant on public cloud or --member-id with the exact internal member ID internally."
     spaces.add_argument("--member-id", help="Internal member base ID, preserving WB and leading zeros")
     spaces.add_argument("--tenant", action="store_true", help="Explicitly request public tenant scope")
     _workspace(workspace("get", "Read one DataWorks workspace without application keys.", paged=False))

@@ -36,6 +36,7 @@ def register(subparsers):
     data_profile.set_defaults(handler=_handle_data_profile)
 
     data_upload = _make_parser(data_subparsers, "upload", "data.upload", help="Upload a CSV/TSV file into a table")
+    data_upload.description = "Run --dry-run first. Check the target, partition and row mapping before using --allow-write."
     data_upload.add_argument("table_name", help="Table name (schema.table or table)")
     data_upload.add_argument("--file", required=True, help="Path to local CSV/TSV file")
     data_upload.add_argument("--partition", help="Partition spec, e.g. ds=20260508")
@@ -81,7 +82,7 @@ def register(subparsers):
     data_download.add_argument("--no-header", dest="write_header", action="store_false",
                                default=True, help="Suppress header row in output")
     data_download.add_argument("--null-marker", default="",
-                               help='Token written for SQL NULL (default: empty string)')
+                               help=r"SQL NULL token (default: empty string). For re-upload, use --null-marker '\N' on both commands")
     data_download.add_argument("--project", help="Target MaxCompute project")
     data_download.add_argument("--schema", help="Schema name (overrides session default)")
     data_download.add_argument("--json", action="store_true", help="Output as JSON envelope")

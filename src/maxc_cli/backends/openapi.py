@@ -98,6 +98,12 @@ class SignedOpenAPI:
                             context={**context, "feature": "AI_TUNNING", "reason": "tenant_feature_switch_missing"},
                         ) from exc
                 raise NotFoundError("The requested source resource was not found.", context=context) from exc
+            if str(status) == "400" and action in {"CreateQuotaPlan", "UpdateQuotaPlan"} and code == "QUOTA_PLAN_DUPLICATE":
+                raise ValidationError(
+                    "OpenAPI rejected the Quota plan: QUOTA_PLAN_DUPLICATE.",
+                    suggestion="Use quota plan list to check existing names and allocations before submitting changes.",
+                    context=context,
+                ) from exc
             if not write and str(status) == "400" and (
                 code in ("QUOTA_PLAN_SCHEMA_INVALID", "QUOTA_UNKNOWN_NICKNAME")
                 or (action == "GetQuotaSchedule" and code == "ILLEGAL_REQUEST")
@@ -105,6 +111,13 @@ class SignedOpenAPI:
                 raise ValidationError(f"OpenAPI rejected the Quota request: {code}.", context=context) from exc
             message = getattr(exc, "message", "")
             if str(status) == "400" and code == "ILLEGAL_ARGUMENT" and isinstance(message, str):
+                if action == "GetAutoMvDetail" and "cannot find auto mv, name:" in message.lower():
+                    raise NotFoundError(
+                        "The requested automatic materialized view was not found.",
+                        suggestion="Check the project, schema and name with maxc optimize materialized-view auto list "
+                                   "--view project --project PROJECT --from YYYY-MM-DD --to YYYY-MM-DD.",
+                        context=context,
+                    ) from exc
                 if action == "ListJobMetric":
                     lag = re.search(r"\brecent (1|24) hours data is not ready\.", message)
                     if lag:

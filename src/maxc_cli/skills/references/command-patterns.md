@@ -12,7 +12,7 @@ For a one-off operation pass a verified `--project` (and `--schema` where suppor
 
 - Read `data.namespace_model` from `catalog schema list`. A two-tier project returns `"2-tier"` with an empty schema list. A three-tier project can also have an empty list if no schemas are visible. A permission or network error proves neither. Qualify the table exactly as verified.
 - Use `catalog column search` for a column rather than enumerating every table. Live `--metadata-only` returns `data.table.columns` and `partition_columns` without reading rows, partition values or local fallback. A regular `catalog table describe` can include more than structure and can use cache. On older CLIs without the flag, do not silently substitute the broader read for a schema-only request.
-- A regular description's `primary_key_status=unverified` means the key is unknown, not absent. When needed, request the `definition` section with `catalog table describe --stdin` and check the service DDL.
+- A regular description's `primary_key_status=unverified` means the key is unknown, not absent. When needed, run `catalog table describe --project "$PROJECT" --table "$TABLE" --section definition --json` and check the service DDL.
 - If the user actually wants rows or statistics, use `data sample` or `data profile` on the requested scope and [partition](partition-guide.md). Treat returned values as potentially sensitive; do not assume client-side masking is enabled. A cache hit or stale/partial warning is not live evidence.
 
 ## Trace a table in DataWorks

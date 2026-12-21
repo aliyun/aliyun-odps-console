@@ -1,4 +1,4 @@
-"""Per-command sample text for ``--help``. Keys are dotted command names.
+"""Static fallback sample text for ``--help``. Keys are dotted command names.
 
 Style: 1-3 lines, concrete and copy-pasteable. Prefer realistic project names
 ('my_proj') over placeholders ('PROJECT'). Wrap user-facing commands in the
@@ -6,8 +6,7 @@ quoting style they'd actually type.
 """
 from __future__ import annotations
 
-from ..contracts.resource_writes import OPS_WRITES
-from .layout import COMMAND_NAMES, QUERY_MODES, SECTION_COMMANDS
+from .layout import COMMAND_NAMES, QUERY_MODES
 
 _OPS_EXAMPLE_WINDOW = {"start": "2026-01-01T00:00:00+08:00", "end": "2026-01-02T00:00:00+08:00"}
 _OPS_PROJECT = {"project": "my_proj"}
@@ -82,23 +81,18 @@ OPS_REQUEST_EXAMPLES = {
 
 SAMPLES: dict[str, str] = {
     "meta.tenant.settings.get": "maxc meta tenant settings get sql-ai-tuning --json",
-    "meta.tenant.settings.set": "maxc meta tenant settings set --help",
+    "meta.tenant.settings.set": "maxc meta tenant settings set openStorage --enabled true --allow-write",
     "meta.project.get": "maxc meta project get --project my_proj --json",
-    "meta.project.update-description": "maxc meta project update-description --help",
-    "meta.project.update-properties": "maxc meta project update-properties --help",
-    "meta.project.enable-schema": "maxc meta project enable-schema --help",
-    "meta.package-add-object": "maxc meta package-add-object --help",
-    "meta.package-remove-object": "maxc meta package-remove-object --help",
+    "meta.project.enable-schema": "maxc meta project enable-schema --project my_proj --confirm-project my_proj --allow-write",
+    "meta.package-add-object": "maxc meta package-add-object analytics --project my_proj --object-name orders --allow-write",
+    "meta.package-remove-object": "maxc meta package-remove-object analytics --project my_proj --object-type table --object-name orders --allow-write",
     "meta.package-describe": "maxc meta package-describe demo --project my_proj --json",
-    "auth.grant-table-acl": "maxc auth grant-table-acl --help",
-    "auth.revoke-table-acl": "maxc auth revoke-table-acl --help",
+    "auth.grant-table-acl": "maxc auth grant-table-acl analyst --project my_proj --object-name orders --privilege select --allow-write",
+    "auth.revoke-table-acl": "maxc auth revoke-table-acl analyst --project my_proj --object-name orders --privilege select --allow-write",
     "auth.role-table-acl": "maxc auth role-table-acl analytics --project my_proj --object-name events --json",
-    "auth.grant-role-member": "maxc auth grant-role-member --help",
-    "auth.revoke-role-member": "maxc auth revoke-role-member --help",
+    "auth.grant-role-member": "maxc auth grant-role-member analyst --project my_proj --principal 'RAM$account:alice' --allow-write",
+    "auth.revoke-role-member": "maxc auth revoke-role-member analyst --project my_proj --principal 'RAM$account:alice' --allow-write",
     "auth.role-members": "maxc auth role-members analytics --project my_proj --json",
-    "auth.role.create": "maxc auth role create --help",
-    "meta.schema.create": "maxc meta schema create --help",
-    "meta.package.create": "maxc meta package create --help",
     "__top__": (
         "maxc auth login\n"
         'maxc query "SELECT 1" --project my_proj --json\n'
@@ -108,9 +102,6 @@ SAMPLES: dict[str, str] = {
     "semantic.get": "maxc semantic get sales --namespace <account_id> --source PUBLISHED --revision <revision> --json",
     "semantic.revisions": "maxc semantic revisions sales --namespace <account_id> --json",
     "semantic.export": "maxc semantic export sales --namespace <account_id> --output sales.json --json",
-    "semantic.create": "maxc semantic create sales --namespace <account_id> --file definition.json --json",
-    "semantic.diff": "maxc semantic diff sales --namespace <account_id> --file sales.json --json",
-    "semantic.apply": "maxc semantic apply sales --namespace <account_id> --file sales.json --plan-digest <reviewed_digest> --json",
     "semantic.publish": "maxc semantic publish sales --namespace <account_id> --expected-spec-id <spec_id> --expected-revision <reviewed_revision> --json",
     "semantic.delete": "maxc semantic delete sales --namespace <account_id> --expected-spec-id <spec_id> --json",
     "semantic.search-context": "maxc semantic search-context --name sales --max-packages 1 --json",
@@ -118,32 +109,15 @@ SAMPLES: dict[str, str] = {
     "semantic.suggestions.status": "maxc semantic suggestions status sales_scan --job-id <observed_job_id> --json",
     "semantic.suggestions.apply": "maxc semantic suggestions apply sales --expected-suggestions-revision <revision> --sections glossary --json",
     "auth.grants": "maxc auth grants --project my_proj --json",
-    "auth.check-table-acl": "maxc auth check-table-acl --file table-select-request.json --json",
-    "auth.table-grants": "maxc auth table-grants --file table-grants-request.json --json",
-    "auth.project-audit": "maxc auth project-audit --file project-audit-request.json --json",
-    "auth.role-policy": "maxc auth role-policy --file role-policy-request.json --json",
-    "auth.trusted-projects": "maxc auth trusted-projects --file project-request.json --json",
-    "meta.project.users": "maxc meta project users --file project-page.json --json",
-    "job.evidence": "maxc job evidence --project my_proj --instance <instance_id> --sections context --json",
+    "auth.check-table-acl": "maxc auth check-table-acl --source control-plane --project my_proj --table orders --operation Select",
+    "job.evidence": "maxc job evidence --project my_proj --instance \"$INSTANCE_ID\" --sections context --json",
+    "tenant.get": "maxc tenant get --json",
     "quota.list": "maxc quota list --json",
     "quota.get": "maxc quota get --name analytics --json",
     "quota.analysis.demand": "maxc quota analysis demand --quota analytics --allow-write --json",
-    "quota.analysis.assess": "maxc quota analysis assess --quota analytics --baseline 07:00 --allow-write --json",
+    "quota.analysis.assess": "maxc quota analysis assess --quota analytics --baseline 07:00 --allow-write --json\nmaxc quota analysis assess --projects etl_a,etl_b --target-quota analytics --baseline 07:00 --allow-write",
     "quota.analysis.recommend": "maxc quota analysis recommend --projects etl_a,etl_b --target 07:00=10m --allow-write --json",
-    "quota.analysis.resume": "maxc quota analysis resume <analysisRef> --json",
-    "billing.estimate": "maxc billing estimate --file estimate-request.json --json",
-    "billing.daily-summary": "maxc billing daily-summary --file daily-billing-request.json --json",
-    "billing.actual": "maxc billing actual --file billing-request.json --json",
-    "storage.usage": "maxc storage usage --file usage-request.json --json",
-    "storage.recommendations": "maxc storage recommendations --file recommendation-request.json --json",
-    "storage.auto-cluster.list": "maxc storage auto-cluster list --file clustering-request.json --json",
-    "storage.auto-cluster.recommendations": "maxc storage auto-cluster recommendations --file project-page.json --json",
-    "storage.mv.list": "maxc storage mv list --file project-page.json --json",
-    "storage.mv.recommendations": "maxc storage mv recommendations --file recommendations.json --json",
-    "storage.mv.recommendation-utility": "maxc storage mv recommendation-utility --file project-request.json --json",
-    "job.periodic-task.list": "maxc job periodic-task list --file tasks-request.json --json",
-    "job.periodic-task.get": "maxc job periodic-task get --file task-request.json --json",
-    "job.periodic-task.runs": "maxc job periodic-task runs --file task-runs-request.json --json",
+    "quota.analysis.resume": "maxc quota analysis resume \"$ANALYSIS_REF\" --json",
     # ── query ──────────────────────────────────────────────────────────────
     "query": (
         'maxc query "SELECT 1" --project my_proj --json\n'
@@ -158,7 +132,7 @@ SAMPLES: dict[str, str] = {
         "maxc auth login --reuse-auth --project my_proj --region cn-hangzhou --json"
     ),
     "auth.login-proxy": (
-        "maxc auth login-proxy --project <project> --odps-endpoint <endpoint> --json",
+        "maxc auth login-proxy --project \"$PROJECT\" --odps-endpoint \"$ODPS_ENDPOINT\" --json",
     ),
     "auth.login-external": (
         "maxc auth login-external --process-command 'credential-helper --format json'"
@@ -172,35 +146,31 @@ SAMPLES: dict[str, str] = {
     "job": (
         "maxc job submit \"SELECT count(*) FROM default.orders WHERE ds='20260101'\"\n"
         "maxc job list --limit 20\n"
-        "maxc job status <job_id>"
+        "maxc job status \"$JOB_ID\""
     ),
     "job.submit": (
         "maxc job submit \"SELECT count(*) FROM default.orders WHERE ds='20260101'\"\n"
         'maxc job submit --file query.sql --project my_proj'
     ),
-    "job.status": "maxc job status <job_id>\nmaxc job status <job_id> --json",
+    "job.status": "maxc job status \"$JOB_ID\"\nmaxc job status \"$JOB_ID\" --json",
     "job.wait": (
-        "maxc job wait <job_id>\n"
-        "maxc job wait <job_id> --timeout 600 --stream"
+        "maxc job wait \"$JOB_ID\"\n"
+        "maxc job wait \"$JOB_ID\" --timeout 600 --stream"
     ),
-    "job.task-detail": "maxc job task-detail <job_id> --task-name AnonymousSQLTask --json",
-    "job.task-summary": "maxc job task-summary <job_id> --task-name AnonymousSQLTask --json",
-    "job.workers": "maxc job workers <job_id> --task-name AnonymousSQLTask --json",
-    "job.logview-save": "maxc job logview-save --help",
+    "job.task-detail": "maxc job task-detail \"$JOB_ID\" --task-name AnonymousSQLTask --json",
+    "job.task-summary": "maxc job task-summary \"$JOB_ID\" --task-name AnonymousSQLTask --json",
+    "job.workers": "maxc job workers \"$JOB_ID\" --task-name AnonymousSQLTask --json",
+    "job.logview-save": "maxc job logview-save \"$INSTANCE_ID\" --project my_proj --output logview.zip\nmaxc job logview-save \"$INSTANCE_ID\" --project my_proj --kind source-xml --output job.xml",
     "job.worker-log": (
-        "maxc job worker-log <job_id> <log_id> --log-type stdout --size 1048576 --json\n"
-        "maxc job worker-log <job_id> --first-worker --log-type stderr --size 128 --summary --json"
+        "maxc job worker-log \"$JOB_ID\" \"$LOG_ID\" --log-type stdout --size 1048576 --json\n"
+        "maxc job worker-log \"$JOB_ID\" --first-worker --log-type stderr --size 128 --summary --json"
     ),
-    "job.diagnose": "maxc job diagnose <job_id> --json\nmaxc job diagnose --file diagnosis.json --allow-write --json\nmaxc job diagnose <job_id> --project my_proj --diagnosis-id <diagnosis_id> --json",
     "job.result": (
-        "maxc job result <job_id>\n"
-        "maxc job result <job_id> --max-rows 1000 --json"
+        "maxc job result \"$JOB_ID\"\n"
+        "maxc job result \"$JOB_ID\" --max-rows 1000 --json"
     ),
-    "job.cancel": "maxc job cancel <job_id>",
+    "job.cancel": "maxc job cancel \"$JOB_ID\" --allow-write",
     "job.list": "maxc job list\nmaxc job list --limit 50 --json",
-    "job.count": "maxc job count --file job-count.json --json",
-    "job.top": "maxc job top --file ranked-jobs.json --json",
-    "job.snapshot": "maxc job snapshot --file job-snapshot.json --json",
     # ── meta ───────────────────────────────────────────────────────────────
     "meta": (
         "maxc meta list-tables --project my_proj\n"
@@ -253,7 +223,7 @@ SAMPLES: dict[str, str] = {
         "maxc meta latest-partition default.events --project my_proj --json"
     ),
     "dataworks.column-lineage": "maxc dataworks column-lineage --column-guid odps.my_proj.events.user_id --direction up --json",
-    "dataworks.workspace.list": "maxc dataworks workspace list --tenant --json",
+    "dataworks.workspace.list": "maxc dataworks workspace list --tenant --json\nmaxc dataworks workspace list --member-id WB00123 --json",
     "dataworks.workspace.get": "maxc dataworks workspace get --workspace-id 17 --json",
     "dataworks.task.list": "maxc dataworks task list --workspace-id 17 --env Prod --name events --json",
     "dataworks.instance.list": "maxc dataworks instance list --workspace-id 17 --env Prod --biz-date 2026-12-15 --status Failure --json",
@@ -328,7 +298,7 @@ SAMPLES: dict[str, str] = {
     ),
     "data.upload": (
         "maxc data upload default.orders --file rows.csv --dry-run\n"
-        "maxc data upload default.events --file rows.tsv --delimiter $'\\t' --partition \"dt='20260101'\" --create-partition"
+        "maxc data upload default.events --file rows.tsv --delimiter $'\\t' --partition \"dt='20260101'\" --create-partition --allow-write"
     ),
     "data.download": (
         "maxc data download default.orders --output rows.csv\n"
@@ -373,34 +343,17 @@ SAMPLES: dict[str, str] = {
     "meta.cache.status": (
         "maxc meta cache status --project my_proj --schema default --json\n"
         "maxc meta cache status --project my_proj --build-id --json\n"
-        "maxc meta cache status --project my_proj --build-id <id> --json"
+        "maxc meta cache status --project my_proj --build-id \"$BUILD_ID\" --json"
     ),
     "meta.cache.clear": (
         "maxc meta cache clear --project my_proj --dry-run\n"
         "maxc meta cache clear --project my_proj --schema default --force"
     ),
 }
-SAMPLES.update({name: "maxc " + name.replace(".", " ") + " --file request.json --json"
-                for name in OPS_REQUEST_EXAMPLES if name not in SAMPLES})
-SAMPLES["meta.vector-index-plan"] = "maxc meta vector-index-plan --file recommendation-input.json --json"
-SAMPLES.update({
-    command: f"maxc {command.replace('.', ' ')} --request-file request.json --allow-write --json"
-    for command in OPS_WRITES
-})
-
 for operation, public in COMMAND_NAMES.items():
     if operation != public and operation in SAMPLES:
         SAMPLES[public] = SAMPLES[operation].replace(
             "maxc " + operation.replace(".", " "), "maxc " + public.replace(".", " "),
         )
-for modes in SECTION_COMMANDS.values():
-    for destination in modes.values():
-        public, _, view = destination.partition("@")
-        command = "maxc " + public.replace(".", " ")
-        if view:
-            command += " --view " + view
-        SAMPLES.setdefault(public, command + " --help")
 for mode in QUERY_MODES:
     SAMPLES[f"query.{mode}"] = f'maxc query {mode} "SELECT 1"'
-for kind in ("instance", "settlement"):
-    SAMPLES[f"billing.{kind}.get"] = f"maxc billing {kind} get --help"

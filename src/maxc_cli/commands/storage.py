@@ -2,26 +2,36 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from ..commands.registry import _add_required_subparsers, _make_parser
 from ..commands.resource import _add_ops_command
+from .contracts import CommandContract, _manifest_condition, _manifest_effect
 
-if TYPE_CHECKING:
-    pass
+
+def configure_estimate(parser):
+    parser.add_argument("--start-if-missing", action="store_true",
+                        help="Allow starting a project estimate on a cache miss. Requires --allow-write.")
+    parser.set_defaults(maxc_contract=CommandContract(
+        write_opt_in=lambda args: args.start_if_missing,
+        effects=lambda: [
+            _manifest_effect("remote", "read", "storage_estimate"),
+            _manifest_effect("remote", "create", "storage_estimate_task",
+                             when=_manifest_condition("start_if_missing", equals=True),
+                             confirmation="--allow-write for this project and storage thresholds"),
+        ],
+    ))
 
 
 def register(subparsers):
     storage = _make_parser(subparsers, "storage", "storage", help="Read storage information")
     storage_commands = _add_required_subparsers(storage, dest="storage_command")
     _add_ops_command(storage_commands, "usage", "storage.usage", "storage_usage_query",
-                     "Read storage size at one source date for a table, schema, or current principal")
+                     "Read dated storage size for a table, schema or current principal, or rank tables across a project")
     _add_ops_command(storage_commands, "recommendations", "storage.recommendations", "storage_recommendations_list",
                      "Read source storage recommendations")
     _add_ops_command(storage_commands, "details", "storage.details", "storage_details_get",
                      "Read source storage comparison, partition or recommendation evidence")
     _add_ops_command(storage_commands, "trend", "storage.trend", "storage_trend_get",
-                     "Read storage metrics over a bounded project window")
+                     "Read a project storage trend or one day of storage by type for the current account")
     auto_cluster = _make_parser(
         storage_commands, "auto-cluster", "storage.auto-cluster", help="Read automatic clustering information",
     )

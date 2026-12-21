@@ -7,11 +7,12 @@ import hashlib
 import os
 import shlex
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, Any, TextIO
 
-from ..commands.query import _query_output_format
+from ..commands.query import _query_output_format, scoped_sql
 from ..commands.registry import _add_required_subparsers, _make_parser, positive_int
 from ..commands.resource import _add_metadata_batch_args, _add_ops_command, _structured_request
 from ..contracts.values import now_utc_iso
@@ -43,9 +44,12 @@ def _diagnosis_effects():
             _manifest_condition("stdin", equals=False),
             _manifest_condition("file", present=False),
             _manifest_condition("diagnosis_id", present=False),
+            _manifest_condition("native_rules", equals=False),
+            _manifest_condition("question", present=False),
         ]}),
         _manifest_effect("remote", "create", "topconsole_sql_diagnosis_task",
-                         when={"runtime": "structured_native_rules_request_without_receipt"},
+                         when={"any": [_manifest_condition("native_rules", equals=True),
+                                       {"runtime": "structured_native_rules_request_without_receipt"}]},
                          confirmation="--allow-write for the exact job"),
         _manifest_effect("remote", "read", "topconsole_sql_diagnosis_task",
                          when={"any": [_manifest_condition("diagnosis_id", present=True),
@@ -63,8 +67,16 @@ def _diagnosis_effects():
 
 DIAGNOSIS_CONTRACT = CommandContract(
     effects=_diagnosis_effects,
-    write_opt_in=lambda args: args.stream or args.stdin or args.file is not None,
+    write_opt_in=lambda args: args.stream or args.stdin or args.file is not None or args.native_rules or args.question is not None,
 )
+
+
+class _JobListLimit(argparse.Action):
+    """Distinguish an explicit --limit 20 from the default on a file request."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        namespace.limit_supplied = True
+        setattr(namespace, self.dest, values)
 
 
 def register(subparsers):
@@ -81,6 +93,7 @@ def register(subparsers):
     job_submit.add_argument("--file", help="Read SQL from file")
     job_submit.add_argument("--stdin", action="store_true", help="Read SQL from stdin")
     job_submit.add_argument("--project", help="Target MaxCompute project")
+    job_submit.add_argument("--schema", help="Exact default schema for this SQL statement")
     job_submit.add_argument("--json", action="store_true", help="Output as JSON envelope")
     job_submit.add_argument("--max-rows", type=positive_int, default=100, help="Maximum rows to return (default: 100)")
     job_submit.add_argument("--cost-check", type=float, help="Submit a SQLCost task first and abort above this threshold (CU)")
@@ -131,18 +144,36 @@ def register(subparsers):
 
     job_diagnose = _make_parser(job_subparsers, "diagnose", "job.diagnose", help="Diagnose job status and failure reasons")
     job_diagnose.add_argument("job_id", nargs="?", help="Job ID returned by submit")
-    _add_metadata_batch_args(
-        job_diagnose,
-        guidance="Requests via --stdin or --file can start a remote diagnosis and require --allow-write. "
-                 "To read an accepted native diagnosis, pass its ID with --diagnosis-id and the original project and job ID.",
-    )
+    _add_metadata_batch_args(job_diagnose)
+    mode = job_diagnose.add_mutually_exclusive_group()
+    mode.add_argument("--native-rules", action="store_true",
+                      help="Start a native SQL diagnosis. Requires job ID, --project and --allow-write")
+    mode.add_argument("--question", help="Gateway question for the job. Requires --project and --allow-write, may consume credits")
+    job_diagnose.add_argument("--logview-url", help="Original HTTPS Logview URL instead of job ID, only with --question")
+    job_diagnose.add_argument("--reference-job", nargs=2, metavar="PROJECT JOB_ID", help="Baseline for --question")
+    job_diagnose.add_argument("--related-job", nargs=2, action="append", metavar="PROJECT JOB_ID",
+                              help="Related job for --question, up to three")
+    for flag in ("region", "schema", "task-name", "subquery-id"):
+        job_diagnose.add_argument("--" + flag, help="Exact " + flag.replace("-", " ") + " for --question")
+    job_diagnose.add_argument("--depth", choices=("standard", "deep"), help="Gateway analysis depth with --question (default standard)")
+    job_diagnose.add_argument("--history-window-days", type=positive_int, help="History with --question, 1–30 days (default 7)")
+    job_diagnose.add_argument("--constraint", action="append", help="Constraint with --question, up to 16")
     job_diagnose.add_argument("--diagnosis-id", help="Read back an existing native diagnosis by its returned diagnosisId")
     job_diagnose.add_argument("--project", help="Project that owns the job (uses stored submission context when omitted)")
     job_diagnose.add_argument("--json", action="store_true", help="Output as JSON envelope")
     job_diagnose.add_argument(
         "--stream",
         action="store_true",
-        help="Run MCP Gateway diagnosis as JSONL (requires --allow-write and may consume MaxAgent Credits)",
+        help="Emit live JSONL events. Requires --allow-write. The default Gateway may consume MaxAgent Credits",
+    )
+    job_diagnose.epilog = (
+        "Examples\n  maxc job diagnose job_id --project my_proj\n"
+        "  maxc job diagnose job_id --project my_proj --native-rules --allow-write\n"
+        "  maxc job diagnose job_id --project my_proj --diagnosis-id diagnosis_id\n"
+        "  maxc job diagnose job_id --project my_proj --question 'Why was this slow?' --allow-write\n"
+        "The first form reads job state. Use the returned diagnosisId to resume without starting another task.\n"
+        "Use --stream with a job ID for live MCP Gateway diagnosis. It may consume MaxAgent Credits.\n"
+        "File input replaces the job, project and diagnosis options and requires --allow-write."
     )
     job_diagnose.set_defaults(handler=_handle_job_diagnose, maxc_contract=DIAGNOSIS_CONTRACT)
 
@@ -157,7 +188,7 @@ def register(subparsers):
         inspection.add_argument("--project", help="Project owning the job (uses stored context when omitted)")
         inspection.add_argument("--json", action="store_true", help="Output as JSON envelope")
         if name == "worker-log":
-            inspection.add_argument("log_id", nargs="?", help="Worker log_id returned by job workers")
+            inspection.add_argument("log_id", nargs="?", help="Worker log_id from job worker list. Omit with --first-worker --summary")
             inspection.add_argument("--log-type", choices=("stdout", "stderr", "waterfall_summary", "jstack", "pstack", "hs_err_log", "coreinfo"), default="stdout",
                                     help="Worker log type to retrieve (default: stdout)")
             inspection.add_argument("--size", type=positive_int, default=1048576, help="Requested log size in bytes (default: 1048576; must be positive)")
@@ -206,7 +237,7 @@ def register(subparsers):
     job_list = _make_parser(job_subparsers, "list", "job.list", help="List jobs")
     job_list.add_argument("--project", help="Target MaxCompute project")
     job_list.add_argument("--json", action="store_true", help="Output as JSON envelope")
-    job_list.add_argument("--limit", type=positive_int, default=20, help="Maximum number of jobs to return (default: 20)")
+    job_list.add_argument("--limit", type=positive_int, default=20, action=_JobListLimit, help="Maximum number of jobs to return (default: 20)")
     _add_metadata_batch_args(job_list, example={
         "project": "my_proj", "window": {"start": "2026-01-01T00:00:00+08:00", "end": "2026-01-02T00:00:00+08:00"},
         "page": {"limit": 5},
@@ -216,10 +247,21 @@ def register(subparsers):
     job_list.add_argument("--quota", help="List jobs by exact compute Quota nickname using the observation index")
     job_list.add_argument("--anchor-instance", help="Read same-signature jobs for this exact instance using the observation index")
     job_list.add_argument("--instance-id", action="append", help="Filter by an exact instance ID. Repeat to select more than one")
-    job_list.add_argument("--status", help="Filter by job status; submitted is available only for observation-index lists")
+    job_list.add_argument("--status", choices=("running", "terminated", "failed", "cancelled", "submitted", "suspended"),
+                          help="submitted requires --quota, suspended is project-only")
     job_list.add_argument("--job-type", help="Filter by exact native task type or observation-index job type, for example SQL")
     job_list.add_argument("--cursor", help="Continuation from the same source window")
-    job_list.set_defaults(handler=_handle_job_list)
+    batch_example = job_list.epilog
+    job_list.epilog = (
+        "Examples\n  maxc job list --limit 20\n  maxc job list --project my_proj --status running\n"
+        "  maxc job list --quota analytics --start 2026-01-01T00:00:00Z --end 2026-01-02T00:00:00Z\n"
+        "With filters, the default window is the last 24 hours. To page, repeat the returned window, "
+        "filters and limit with --cursor. Specify both --start and --end or neither. Windowed limit is 1–100.\n"
+        "Quota or anchor history uses the observation index (up to seven days). Use --anchor-instance "
+        "without --quota, --status, --job-type or --instance-id. File input replaces all scope and paging flags."
+    )
+    job_list.epilog += "\n\n" + batch_example
+    job_list.set_defaults(handler=_handle_job_list, limit_supplied=False)
     for name, operation, summary in (
         ("count", "job_count", "Count jobs by status for the current principal and region"),
         ("top", "job_top_list", "Read a source-ranked page of jobs by a resource metric"),
@@ -231,9 +273,12 @@ def register(subparsers):
     evidence.add_argument("--project", help="Project that owns the instance (default: current project)")
     evidence.add_argument("--instance", help="Exact instance ID for the evidence target")
     evidence.add_argument(
-        "--sections",
-        help="Select context, instance, timeline, source-entity, rules, execution-history, substatus-history, "
-        "operation-history, or job-graph (mv-refresh uses JSON view scope)",
+        "--sections", action="append",
+        help="Select up to nine distinct sections, separated by commas or repeated flags: context, instance, "
+        "timeline, source-entity, rules, execution-history, substatus-history, operation-history, job-graph. "
+        "For multiple sections check sections and sectionStatus in data or error.context. "
+        "Request mv-refresh alone with --view-schema and --view-name. Rules report stored results only, "
+        "without certifying exhaustive evaluation.",
     )
 
     _add_ops_command(job_subparsers, "tuning", "job.tuning", "sql_ai_tuning_read",
@@ -266,7 +311,7 @@ def _handle_job_submit(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -
         stdin_text=sys.stdin.read() if args.stdin else None,
     )
     envelope = app.submit_job(
-        sql=sql,
+        sql=scoped_sql(sql, args.schema),
         project=args.project,
         max_rows=args.max_rows,
         cost_check=args.cost_check,
@@ -353,7 +398,30 @@ def _handle_job_logview_save(app: MaxCApp, args: argparse.Namespace, stdout: Tex
 
 
 def _handle_job_diagnose(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> None:
-    if args.diagnosis_id is not None:
+    gateway = {key: getattr(args, key) for key in (
+        "depth", "history_window_days", "region", "schema", "task_name", "subquery_id", "logview_url"
+    ) if getattr(args, key) is not None}
+    if args.constraint:
+        gateway["constraints"] = args.constraint
+    if args.reference_job:
+        gateway["reference_job"] = {"project": args.reference_job[0], "instance_id": args.reference_job[1]}
+    if args.related_job:
+        gateway["related_jobs"] = [{"project": project, "instance_id": job} for project, job in args.related_job]
+    if gateway and args.question is None:
+        raise ValidationError("Supply --question when specifying Gateway diagnosis options.")
+    if args.native_rules or args.question is not None:
+        if not args.project or args.diagnosis_id is not None or args.stdin or args.file:
+            raise ValidationError("Supply --project without --diagnosis-id, --stdin or --file.")
+        if bool(args.job_id) == bool(args.logview_url):
+            raise ValidationError("Supply a job ID, or use --logview-url instead with --question.")
+        request = {"project": args.project}
+        if args.job_id:
+            request["instance_id"] = args.job_id
+        if args.native_rules:
+            request["source"] = "native_rules"
+        else:
+            request.update(gateway, question=args.question)
+    elif args.diagnosis_id is not None:
         if args.stream or args.stdin or args.file is not None or not args.job_id or not args.project:
             raise ValidationError("--diagnosis-id requires the original job ID and --project, without --stream, --stdin or --file.")
         request = {"source": "native_rules", "project": args.project, "instance_id": args.job_id}
@@ -362,7 +430,7 @@ def _handle_job_diagnose(app: MaxCApp, args: argparse.Namespace, stdout: TextIO)
         if request is not None and (args.job_id or args.project):
             raise ValidationError("Use either a structured diagnosis request or job scope flags.")
     if request is None and not args.job_id:
-        raise ValidationError("Supply the job ID or a structured diagnosis request.")
+        raise ValidationError("Supply a job ID, or use --logview-url with --project and --question.")
     if not args.stream and request is None:
         envelope = app.job_diagnose(args.job_id, project=args.project)
         _emit_envelope(envelope, args=args, stdout=stdout, default_format="json")
@@ -457,11 +525,20 @@ def _handle_job_cancel(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -
 def _handle_job_list(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> None:
     request = _structured_request(args)
     flags = _job_list_source_flags(args)
+    implicit_window = False
     if request is not None:
-        if args.project or flags:
+        if args.project or flags or args.limit_supplied:
             raise ValidationError("Use either the source job request or command-line scope flags.")
     elif flags:
-        request = {"window": {"start": args.start, "end": args.end}, "page": {"limit": args.limit}}
+        if (args.start is None) != (args.end is None) or (args.cursor and args.start is None):
+            raise ValidationError("Supply --start and --end together. With --cursor repeat the original window.")
+        implicit_window = args.start is None
+        if implicit_window:
+            end = datetime.now(timezone.utc).replace(microsecond=0)
+            window = {"start": (end - timedelta(days=1)).isoformat(), "end": end.isoformat()}
+        else:
+            window = {"start": args.start, "end": args.end}
+        request = {"window": window, "page": {"limit": args.limit}}
         if args.cursor:
             request["page"]["cursor"] = args.cursor
         project = args.project or app.config.default_project
@@ -483,6 +560,8 @@ def _handle_job_list(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> 
     else:
         operation = "job_history_list" if "anchor" in request else "job_runs_list"
         envelope = app.ops_read("job.list", operation, request)
+        if implicit_window:
+            envelope.metadata["window"] = window
         if "quota" in request or "anchor" in request:
             envelope.agent_hints = envelope.agent_hints or AgentHints()
             envelope.agent_hints.warnings.append(

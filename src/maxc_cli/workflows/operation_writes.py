@@ -321,8 +321,7 @@ def _request_parts(operation, data, region):
     raise RuntimeError(f"No request serialization for {contract}")
 
 
-def run_ops_write(backend, command, request):
-    operation = OPS_WRITES[command]
+def _validate_write(operation, request):
     error = next(_validators()[operation.contract].iter_errors(request), None)
     if error is not None:
         location = ".".join(map(str, error.absolute_path))
@@ -330,6 +329,74 @@ def run_ops_write(backend, command, request):
             f" Check field {location}." if location else ""
         ))
     _require_exact_confirmation(request)
+
+
+def complete_quota_plan(backend, command, request):
+    """Resolve named allocation edits against the exact plan before replacing it."""
+    from .quota_ha_restore import ID_FIELDS, PARAMETERS
+
+    operation = OPS_WRITES[command]
+    _validate_write(operation, request)
+    api = OperationSources(backend)
+    _request_parts(operation, request, api.region)  # Reject conflicting bounds and selectors before reading.
+    nickname = request["quota_nickname"]
+    base = request.get("plan_name", "Default")
+    path = f"/api/v1/quotas/{quote(nickname, safe='')}/plans/{quote(base, safe='')}"
+    snapshot, source = api.maxcompute("GetQuotaPlan", path)
+    root = snapshot.get("quota")
+    if (snapshot.get("name") != base or not isinstance(root, dict) or root.get("nickName") != nickname
+            or root.get("parentId") or not isinstance(root.get("subQuotaInfoList"), list)):
+        raise BackendConnectionError("The source did not identify the exact parent Quota and plan.", context=source)
+
+    def allocation(record, changes):
+        params = record.get("parameter")
+        billing = record.get("billingPolicy")
+        if (any(not isinstance(record.get(k), str) or not record[k] for k in ("id", "name", "type", "version"))
+                or record.get("regionId") not in (None, api.region)
+                or not isinstance(params, dict) or any(type(params.get(k)) is not int for k in ("minCU", "maxCU"))
+                or not isinstance(billing, dict)):
+            raise BackendConnectionError("The plan returned an incomplete Quota allocation.", context=source)
+        for field in ("id", "version", "type"):
+            if field in changes and changes[field] != record[field]:
+                raise ValidationError(f"The supplied Quota {field} differs from the current plan.")
+        return {
+            **_fields(record, ID_FIELDS),
+            "parameter": {**_fields(params, PARAMETERS), **changes.get("parameter", {})},
+            "billing_policy": _fields(billing, {"odpsSpecCode": "odps_spec_code", "billingMethod": "billing_method"}),
+        }
+
+    plan = request["plan"]
+    edits = plan["quota"]
+    parent = allocation(root, edits)
+    children = edits.get("sub_quotas", [])
+    remaining = {child["nick_name"]: child for child in children}
+    if len(remaining) != len(children):
+        raise ValidationError("Specify each --child nickname once.")
+    parent["sub_quotas"] = []
+    names, ids = set(), {parent["id"]}
+    for child in root["subQuotaInfoList"]:
+        if (not isinstance(child, dict) or not isinstance(child.get("nickName"), str) or not child["nickName"]
+                or child["nickName"] in names or child.get("parentId") != parent["id"] or child.get("subQuotaInfoList")):
+            raise BackendConnectionError("The plan returned an invalid or duplicate child Quota.", context=source)
+        name = child["nickName"]
+        item = allocation(child, remaining.pop(name, {}))
+        if item["id"] in ids:
+            raise BackendConnectionError("The plan returned a duplicate Quota ID.", context=source)
+        names.add(name)
+        ids.add(item["id"])
+        parent["sub_quotas"].append(item)
+    if remaining:
+        raise ValidationError("Use --child only for existing child Quota nicknames in the selected plan.")
+    return {**request, "plan": {"name": plan["name"], "quota": parent}}
+
+
+def run_ops_write(backend, command, request):
+    if command == "storage.estimate":
+        from .operation_details import read_details
+
+        return read_details(OperationSources(backend), "storage_details_get", request, start_if_missing=True)
+    operation = OPS_WRITES[command]
+    _validate_write(operation, request)
     api = OperationSources(backend)
     schedule = command.startswith("schedule.")
     if schedule and "task_id" in request:

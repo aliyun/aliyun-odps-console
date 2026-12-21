@@ -232,6 +232,27 @@ def local_business_commands(cli):
                and "fixture_hgraph" in json.dumps(plan.get("sql_draft")), "Invalid offline HGraph result")
 
 
+def ram_package_commands(cli):
+    options = json.loads(cli.config.read_text(encoding="utf-8"))
+    for field in ("provider", "access_id", "secret_access_key"):
+        del options["auth"][field]
+    config = cli.home / "ram.yaml"
+    config.write_text(json.dumps(options), encoding="utf-8")
+    original = cli.env
+    cli.env = {**original, "ALIBABA_CLOUD_ACCESS_KEY_ID": "fixture",
+               "ALIBABA_CLOUD_ACCESS_KEY_SECRET": "fixture", "ALIBABA_CLOUD_SECURITY_TOKEN": "fixture-ram",
+               "MAXCOMPUTE_ACCOUNT_ID": "123456"}
+    try:
+        identity = cli.call("auth.whoami", config=config, keys=("identity",)).get("identity", {})
+        cli.expect("auth.whoami", identity.get("principal_id") == "p4_987" and identity.get("account_id") is None,
+                   "The RAM principal must stay distinct from the account")
+        packages = cli.call("semantic.package.list", config=config, keys=("semanticSpecs",))
+        cli.expect("semantic.package.list", [s.get("specName") for s in packages.get("semanticSpecs", [])] == ["fixture_spec"],
+                   "Did not read the package in the configured account")
+    finally:
+        cli.env = original
+
+
 def remote_commands(cli):
     ask = cli.call("knowledge.ask", "How do I list tables?", keys=("answer",))
     cli.expect("knowledge.ask", ask.get("answer", {}).get("text") == "A fixture answer", "MCP answer was not preserved")
@@ -259,6 +280,7 @@ def remote_commands(cli):
     name = "fixture_spec"
     cli.call("semantic.package.create", name, "--file", definition, "--yes", "--allow-write", *namespace)
     cli.call("semantic.package.list", *namespace)
+    ram_package_commands(cli)
     cli.call("semantic.package.get", name, *namespace)
     exported = cli.home / "semantic.json"
     cli.call("semantic.package.export", name, "--output", exported, *namespace)

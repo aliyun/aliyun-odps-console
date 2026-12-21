@@ -11,6 +11,17 @@ from ..exceptions import (
     ValidationError,
 )
 
+
+def environment_sts_account_id(auth):
+    """Only consider the account hint alongside a complete environment STS session."""
+    if getattr(auth, "auth_type", None) != "sts_token":
+        return None
+    if not all(auth.setting_sources.get(field) == "environment"
+               for field in ("access_id", "secret_access_key", "security_token")):
+        return None
+    return os.environ.get("MAXCOMPUTE_ACCOUNT_ID") or None
+
+
 ODPS_ENV_ALIASES: dict[str, tuple[str, ...]] = {
     "access_id": (
         "ALIBABA_CLOUD_ACCESS_KEY_ID",

@@ -888,8 +888,9 @@ def test_job_instance_evidence_uses_bound_logview_without_returning_job_content(
         OperationWorkflows()._ops_job_evidence(api, "job_execution_evidence_get", request)
     api.maxcompute.reset_mock()
     api.read.return_value = {"data": None}
-    with pytest.raises(BackendConnectionError):
+    with pytest.raises(FeatureUnavailableError) as unavailable:
         OperationWorkflows()._ops_job_evidence(api, "job_execution_evidence_get", request)
+    assert unavailable.value.context["sourceCode"] == "LOGVIEW_PARSER_UNAVAILABLE"
     api.maxcompute.assert_not_called()
 
 
@@ -1007,7 +1008,7 @@ def test_logview_job_graph_preserves_fuxi_job_names_and_budget():
 
 
 @pytest.mark.parametrize(("responses", "action", "request_id"), [
-    ([{"data": None, "requestId": "parser"}], "GetTaskType", "parser"),
+    ([{"data": "invalid/parser", "requestId": "parser"}], "GetTaskType", "parser"),
     ([{"data": "SQL", "requestId": "parser"}, {"data": "not a graph", "requestId": "graph"}],
      "GetMatrixByParserTypeAndId", "graph"),
 ])
@@ -1248,6 +1249,9 @@ def test_metering_instances_can_verify_an_exact_job():
     ("GetJobInfo", "recent 1 hours data is not ready.", BackendConnectionError, None, "ILLEGAL_ARGUMENT"),
     ("QueryQuotaMetric", "cannot find quota, nickname: fixture", FeatureUnavailableError, None, "ILLEGAL_ARGUMENT"),
     ("QueryQuotaMetric", "invalid metric interval", BackendConnectionError, None, "ILLEGAL_ARGUMENT"),
+    ("GetAutoMvDetail", "code: 400, cannot find auto mv, name: fixture", NotFoundError, None, "ILLEGAL_ARGUMENT"),
+    ("GetAutoMvDetail", "invalid name", BackendConnectionError, None, "ILLEGAL_ARGUMENT"),
+    ("ListAutoMv", "cannot find auto mv, name: fixture", BackendConnectionError, None, "ILLEGAL_ARGUMENT"),
     ("ListQuotasPlans", "schema", ValidationError, None, "QUOTA_PLAN_SCHEMA_INVALID"),
     ("GetQuota", "nickname", ValidationError, None, "QUOTA_UNKNOWN_NICKNAME"),
     ("GetQuotaSchedule", "invalid schedule", ValidationError, None, "ILLEGAL_REQUEST"),
@@ -1270,6 +1274,24 @@ def test_ops_source_availability_keeps_its_error_context(monkeypatch, action, me
     if period:
         context["aggregationPeriodHours"] = period
     assert error.value.context == context
+
+
+def test_quota_duplicate_is_an_explicit_rejection_with_the_source_code(monkeypatch):
+    backend = SimpleNamespace(
+        settings={"region_name": "cn-shanghai"},
+        client=SimpleNamespace(account=SimpleNamespace(access_id="fixture", secret_access_key="fixture")),
+    )
+    failure = RuntimeError("duplicate")
+    failure.status_code, failure.code = 400, "QUOTA_PLAN_DUPLICATE"
+    failure.data = {"RequestId": "fixture-id"}
+    sdk = Mock()
+    sdk.return_value.call_api.side_effect = failure
+    monkeypatch.setattr("alibabacloud_tea_openapi.client.Client", sdk)
+    with pytest.raises(ValidationError, match="QUOTA_PLAN_DUPLICATE") as error:
+        OperationSources(backend)._request("CreateQuotaPlan", "/plans", method="POST", write=True)
+    assert error.value.context["requestId"] == "fixture-id"
+    assert error.value.context["sourceCode"] == "QUOTA_PLAN_DUPLICATE"
+    assert sdk.return_value.call_api.call_count == 1
 
 
 @pytest.mark.parametrize(("body", "expected_id", "code"), [
@@ -2651,30 +2673,43 @@ def test_dataworks_lineage_is_only_exposed_through_the_catalog():
         OperationWorkflows().read_ops("dataflow_evidence_get", {})
 
 
-@pytest.mark.parametrize(("status", "rows", "code", "read_status"), [
-    ("Success", [{"sceneTag": "checked_rule", "type": "ERROR", "summary": "candidate"}],
-     "OPS_RULE_EVALUATION_COMPLETENESS_UNPROVEN", "completed"),
-    ("Success", [], "OPS_RULE_EMPTY_RESULT_UNPROVEN", "unavailable"),
-    (None, [], "OPS_RULE_EVALUATION_STATUS_UNKNOWN", "unavailable"),
-    ("InProgress", [], "OPS_RULE_EVALUATION_PENDING", "unavailable"),
+@pytest.mark.parametrize(("status", "rows", "expected"), [
+    ("Success", [{"sceneTag": "checked_rule", "type": "WARNING", "summary": "candidate"}], "completed"),
+    ("Success", [], "completed"),
+    (None, [], "unavailable"),
+    ("InProgress", [], "pending"),
+    ("Failed", [], "failed"),
 ])
-def test_stored_rule_evidence_keeps_target_and_does_not_sign_completed_result(status, rows, code, read_status):
-    backend = OperationWorkflows()
-    target = {"project": "bird", "instanceId": "j1"}
-    backend._ops_job_info = Mock(side_effect=AssertionError("Stored rules have their own source and authorization"))
-    api = SimpleNamespace(region="cn-shanghai", maxcompute=Mock(return_value=(
-        {"projectName": "bird", "instanceId": "j1", "status": status, "sceneResults": rows},
-        {"requestId": "rule-request"},
-    )))
-    result = backend._ops_job_evidence(api, "job_rule_check", {"target": target, "sections": ["rules"]})
-    assert result["code"] == code
-    assert result["storedResultsReadStatus"] == read_status
-    assert result["coverage"]["complete"] is False
-    assert result["provenance"]["requestId"] == "rule-request"
-    assert result["continuation"] == {"allowed": False, "reason": code, "target": target}
-    api.maxcompute.assert_called_once_with("GetSQLJobDiagnosis", "/api/v1/jobinsight/sql", query={
-        "projectName": "bird", "instanceId": "j1", "region": "cn-shanghai",
+def test_stored_rules_report_source_facts_without_deciding_the_next_step(tmp_path, monkeypatch, status, rows, expected):
+    config = tmp_path / "maxc.json"
+    config.write_text(json.dumps({
+        "default_region": "cn-shanghai",
+        "state_dir": str(tmp_path / "state"),
+        "auth": {"provider": "access_key", "access_id": "test-id", "secret_access_key": "test-key",
+                 "endpoint": "https://service.cn-shanghai.maxcompute.aliyun.com/api"},
+    }))
+    remote = Mock(return_value={
+        "data": {"projectName": "bird", "instanceId": "j1", "status": status, "sceneResults": rows},
+        "requestId": "rule-request",
     })
+    monkeypatch.setattr(OperationSources, "read", remote)
+    output = StringIO()
+    assert run(["--config", str(config), "job", "evidence", "--project", "bird", "--instance", "j1",
+                "--sections", "rules", "--json"], cwd=tmp_path, stdout=output) == 0
+    receipt = json.loads(output.getvalue())
+    assert receipt["status"] == "success"
+    result = receipt["data"]
+    assert "continuation" not in result
+    assert result["status"] == expected
+    assert result["sourceStatus"] == status
+    assert result["target"] == {"project": "bird", "instanceId": "j1"}
+    assert result["sectionStatus"]["rules"] == ("available" if status == "Success" else "unavailable")
+    assert [rule["message"] for rule in result["rules"]] == [row["summary"] for row in rows]
+    assert result["coverage"] == {"complete": False, "returned": len(rows), "exhaustiveRuleCoverageProven": False}
+    assert result["provenance"]["requestId"] == "rule-request"
+    remote.assert_called_once()
+    assert remote.call_args.args[0] == "GetSQLJobDiagnosis"
+    assert remote.call_args.kwargs["query"] == {"projectName": "bird", "instanceId": "j1", "region": "cn-shanghai"}
 
 
 def test_native_diagnosis_keeps_id_across_poll_failure_and_verifies_scope(tmp_path, monkeypatch):
@@ -2867,3 +2902,29 @@ def test_native_diagnosis_emits_exact_read_action(tmp_path, monkeypatch, stream,
     api.trigger_sql_diagnosis.assert_called_once_with("bird", "j1")
     assert api.maxcompute.call_count == 2
     assert all(call.kwargs["query"]["jobInsightId"] == "native-1" for call in api.maxcompute.call_args_list)
+
+
+@pytest.mark.parametrize("source", ["none", "stdin", "file"])
+def test_tenant_get_defaults_to_current_tenant(tmp_path, monkeypatch, source):
+    args = ["tenant", "get", "--json"]
+    if source == "stdin":
+        monkeypatch.setattr("sys.stdin", StringIO("{}"))
+        args.append("--stdin")
+    elif source == "file":
+        request = tmp_path / "tenant.json"
+        request.write_text("{}")
+        args.extend(["--file", str(request)])
+    parsed = build_parser().parse_args(args)
+    app = SimpleNamespace(ops_read=Mock(return_value=Envelope(command="tenant.get", status="success")))
+    parsed.handler(app, parsed, StringIO())
+    app.ops_read.assert_called_once_with("auth.audit-details", "audit_details_get", {"section": "tenant-info"})
+
+
+@pytest.mark.parametrize("raw", ["", "null", "[]", '{"section":"registered-users"}'])
+def test_tenant_get_rejects_invalid_input_before_request(monkeypatch, raw):
+    monkeypatch.setattr("sys.stdin", StringIO(raw))
+    args = build_parser().parse_args(["tenant", "get", "--stdin", "--json"])
+    app = SimpleNamespace(ops_read=Mock())
+    with pytest.raises(ValidationError):
+        args.handler(app, args, StringIO())
+    app.ops_read.assert_not_called()

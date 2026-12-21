@@ -172,3 +172,43 @@ def test_ha_restore_returns_first_capacity_preserving_step_only():
     root_dst["tenantId"] = "foreign"
     with pytest.raises(ValidationError, match="same tenant"):
         plan_quota_ha_restore(api, args)
+
+
+@pytest.mark.parametrize("parent_id", ["0", 0])
+def test_fe_root_quota_sentinel_does_not_become_a_regional_parent(parent_id):
+    backend = OperationWorkflows()
+    root = SimpleNamespace(
+        nickname="pool", name="dp_pool", id="10", parent_nickname="NONE", parent_name=None,
+        parent_id=parent_id, region_id="cn-shanghai", tenant_id="tenant", reload=Mock(),
+        resource_system_type=SimpleNamespace(value="FUXI_OFFLINE"), status=None, cluster=None, cpu=2, min_cpu=None, adhoc_cpu=None,
+    )
+    backend.client = SimpleNamespace(project=None, default_tenant=SimpleNamespace(tenant_id="tenant"),
+                                     get_quota=Mock(return_value=root))
+    response = {"id": "10", "name": "dp_pool", "nickName": "pool", "type": "FUXI_OFFLINE",
+                "tenantId": "tenant", "regionId": "cn-shanghai"}
+    api = SimpleNamespace(region="cn-shanghai", provenance=Mock(), maxcompute=Mock(return_value=(response, {})))
+    ref = {"name": "pool", "level": "primary"}
+    assert backend._quota_detail(api, ref)[0] == response
+    api.maxcompute.assert_called_once_with("QueryQuota", "/api/v1/quotas/pool/query")
+    assert backend._ops_quota(api, "quota_config_get", {"quota": ref})["basic"]["parent"] == {
+        "id": None, "name": None, "nickname": None,
+    }
+    root.parent_id = "42"
+    assert backend._quota_nickname(root)["parent"] == {"name": "NONE"}
+    with pytest.raises(ValidationError, match="level"):
+        backend._quota_fe(api, ref)
+
+
+@pytest.mark.parametrize("payload", [[], [{"type": "once", "plan": "night"}], {"schedules": []}])
+def test_quota_schedule_response_is_normalized_only_for_schedules(payload):
+    from maxc_cli.exceptions import BackendConnectionError
+    from maxc_cli.workflows.operation_sources import OperationSources
+
+    api = OperationSources(SimpleNamespace(settings={"region_name": "cn-shanghai"}))
+    api.read = Mock(return_value={"data": payload, "requestId": "source-receipt"})
+    actual, receipt = api.maxcompute("GetQuotaSchedule", "/schedule")
+    assert actual == ({"schedules": payload} if isinstance(payload, list) else payload)
+    assert receipt["requestId"] == "source-receipt"
+    if isinstance(payload, list):
+        with pytest.raises(BackendConnectionError):
+            api.maxcompute("GetQuotaPlan", "/plan")

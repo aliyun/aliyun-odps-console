@@ -19,7 +19,7 @@ UA="AlibabaCloud-Agent-Skills/alibabacloud-maxcompute-cli/$(openssl rand -hex 16
 {{cli}} agent doctor --online --user-agent "$UA" --json
 ```
 
-Choose the manifest entry for the intended command, not necessarily `catalog.table.describe`. Use its `requirements`, conditional `effects`, `arguments` and `output`; `query` also covers cost and explain. On older installations use the command's `--help` or the unfiltered `agent manifest --json`.
+Read the installed command's `-h` for business arguments, examples, source selection and confirmations. Prefer named options for ordinary calls. Use `--json` for output. Choose the manifest entry for the intended command and check its `requirements`, conditional `effects`, `arguments` and `output`. Each SQL mode has its own entry. On older installations use the command's `--help` or the unfiltered `agent manifest --json`.
 
 Context is local (`network_checked=false`). For DataWorks requests, check [DataWorks access](references/dataworks-access.md) first. An access question alone needs no cloud probe. For MaxCompute data operations, proceed only when online doctor returns `data.ready=true` for the intended connection. To identify the caller use `{{cli}} auth whoami --user-agent "$UA" --json`. Keep a working identity; for first login or a failed readiness check use [connection setup](references/bootstrap-flow.md), [authentication and managed providers](references/bootstrap-auth.md), or [installation/PATH](references/setup-install.md) as needed. Never ask for secrets in chat.
 

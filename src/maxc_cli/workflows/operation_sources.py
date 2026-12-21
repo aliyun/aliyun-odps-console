@@ -53,6 +53,10 @@ class OperationSources:
             return {key: value for key, value in result.items() if key != "_provider"}
         return result
 
+    def request_storage_estimate(self, action, path, query):
+        # This GET can create a project task. Apply write timeout and retry policy.
+        return self._request(action, path, query=query, write=True)
+
     def trigger_sql_diagnosis(self, project, instance):
         action = "TriggerSQLJobDiagnosis"
         response = self._request(action, "/api/v1/jobinsight/sql", method="POST", write=True,
@@ -117,6 +121,8 @@ class OperationSources:
         envelope = self.read(action, path, **options)
         data = envelope.get("data")
         origin = self.provenance(action, envelope.get("requestId"), service=envelope.get("_provider", "MaxCompute"))
+        if action == "GetQuotaSchedule" and isinstance(data, list):
+            data = {"schedules": data}
         if data is None and not_found_if_empty:
             raise NotFoundError("The source has no record for the exact job.", context=origin)
         if not isinstance(data, dict):

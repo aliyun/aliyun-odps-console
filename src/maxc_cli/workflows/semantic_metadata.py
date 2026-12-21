@@ -127,7 +127,7 @@ def semantic_set(
             "Semantic metadata is required; an empty semantic set would erase useful context.",
             suggestion=(
                 "Provide at least one of --desc, --use-cases, --sample-questions, "
-                "--column-semantics, --relations, or --stats. Use `semantic annotation "
+                "--column, --relation, or --stat. Use `semantic annotation "
                 "clear` when removal is intentional."
             ),
         )

@@ -5,13 +5,14 @@ import math
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timezone
 from hashlib import sha256
 from itertools import islice
 from urllib.parse import quote
 
 from ..backends.actiontrail import audit_window, instant, read_project_events
 from ..backends.fe.errors import translate_odps_error
+from ..backends.fe.resources import sql_principal
 from ..backends.pop.diagnosis import read_sql_job_diagnosis
 from ..contracts.pagination import (
     collection_cursor,
@@ -41,7 +42,9 @@ from .operation_details import (
     read_tunnel_quotas,
 )
 from .operation_sources import _LOGVIEW_LIMIT, OperationSources
+from .permission_batch import permission_evidence, read_permission_batch
 from .quota_ha_restore import plan_quota_ha_restore
+from .storage_rank import rank_project_storage
 
 JOB_METRICS = {
     "job_count": ("num", "total"), "cpu_usage": ("cpu", "total"),
@@ -49,6 +52,7 @@ JOB_METRICS = {
     **{f"duration_{kind}": ("runningTime", kind) for kind in ("avg", "p50", "p90", "p95", "p99")},
 }
 JOB_STATUSES = ("submitted", "running", "terminated", "failed", "cancelled")
+JOB_PAGE_SECONDS = 7 * 86400
 JOB_SORT_METRICS = {"cpu": "cuUsage", "memory": "memoryUsage", "input_bytes": "inputBytes", "duration": "runningTime"}
 TUNNEL_METRICS = {"slot_usage", "slot_max", "throughput", "throughput_speed", "request"}
 AUDIT_DIMENSIONS = ("users", "roles", "trusted", "privilegedRoleMembers", "tenantRoles")
@@ -59,6 +63,7 @@ LOGVIEW_HISTORY_FIELDS = {
     "operation-history": ("description", "time", "yunAccount", "nickName"),
 }
 LOGVIEW_DETAILS_SECTIONS = frozenset(LOGVIEW_HISTORY_FIELDS) | {"job-graph"}
+JOB_EVIDENCE_SECTIONS = LOGVIEW_DETAILS_SECTIONS | {"context", "instance", "timeline", "source-entity", "rules"}
 SETTLEMENT_PRODUCT_PAGE = sha256(b"QuerySettleBill:ProductCode").hexdigest()
 
 
@@ -166,6 +171,15 @@ def job_filters(request):
     return filters
 
 
+def fe_quota_parent(quota):
+    # FE may encode a root as parent ID "0" and nickname "NONE". Do not
+    # treat a real parent named NONE with a nonzero ID as a root.
+    parent = {key: object.__getattribute__(quota, "parent_" + key) for key in ("id", "name", "nickname")}
+    if parent["id"] in ("0", 0) and not parent["name"] and parent["nickname"] in (None, "", "NONE"):
+        return dict.fromkeys(parent)
+    return parent
+
+
 def fe_quota_snapshot(quota, region):
     def field(name):
         return object.__getattribute__(quota, name)
@@ -180,7 +194,7 @@ def fe_quota_snapshot(quota, region):
         "ref": {"kind": "quota", "name": nickname}, "kind": "compute", "nickname": nickname,
         "id": field("id"), "name": field("name"), "type": getattr(field("resource_system_type"), "value", None),
         "status": getattr(field("status"), "value", None), "tenantId": field("tenant_id"), "region": region,
-        "parent": {"id": field("parent_id"), "name": field("parent_name"), "nickname": field("parent_nickname")},
+        "parent": fe_quota_parent(quota),
         "cluster": field("cluster"), "capacity": capacity,
     }
 
@@ -458,6 +472,44 @@ class OperationWorkflows:
             **({"filters": filters} if filters else {}),
         }
 
+    def _job_top_windows(self, api, request, start, end):
+        """A global Top N only needs the first N candidates from each disjoint window."""
+        limit, cursor = page(request.get("page"), default=5)
+        if cursor is not None:
+            raise ValidationError("For a continuation cursor, query its original window of at most seven days.")
+        candidates = {}
+        windows = []
+        summary = None
+        for left in range(start, end, JOB_PAGE_SECONDS):
+            right = min(left + JOB_PAGE_SECONDS, end)
+            window = {"start": datetime.fromtimestamp(left, timezone.utc).isoformat(),
+                      "end": datetime.fromtimestamp(right, timezone.utc).isoformat()}
+            part = self._ops_jobs(api, "job_top_list", {**request, "window": window})
+            if summary is None:
+                summary = {k: part[k] for k in ("scope", "metric", "sourceField", "order", "filters") if k in part}
+            elif part["scope"] != summary["scope"]:
+                raise FeatureUnavailableError("The resolved job scope changed across ranking windows.")
+            windows.append({key: part[key] for key in ("window", "total", "provenance", "coverage")})
+            for run in part["runs"]:
+                ref = run["jobRef"]
+                key = (ref["project"], ref["instanceId"])
+                if key not in candidates or candidates[key]["metricValue"] < run["metricValue"]:
+                    candidates[key] = run
+        ranked = sorted(candidates.values(), key=lambda run: run["metricValue"], reverse=True)[:limit]
+        total = sum(w["total"] for w in windows)
+        return {
+            **summary,
+            "runs": ranked, "window": request["window"], "windows": windows,
+            "total": total, "nextCursor": None,
+            "provenance": {"action": "ListJobInfos", "region": api.region, "provider": "MaxCompute"},
+            "coverage": {
+                "sourceRows": sum(w["coverage"]["sourceRows"] for w in windows),
+                "unavailableMetricRows": sum(w["coverage"]["unavailableMetricRows"] for w in windows),
+                "complete": total == len(ranked) and all(w["coverage"]["complete"] for w in windows),
+                "snapshotStable": False,
+            },
+        }
+
     def _ops_jobs(self, api, operation, request):
         status = job_type = None
         top = operation == "job_top_list"
@@ -485,7 +537,9 @@ class OperationWorkflows:
         if (not project and not quota and not principal
                 or top and "scope" in request and (not principal or project or quota)):
             raise ValidationError("Specify a project or compute Quota, or use explicit principal scope for Top jobs.")
-        start, end = time_window(request.get("window"))
+        start, end = time_window(request.get("window"), max_days=31 if top else 7)
+        if top and end - start > JOB_PAGE_SECONDS:
+            return self._job_top_windows(api, request, start, end)
         if quota and (quota.get("level") or quota.get("parent") or quota_internal_name(quota["name"])):
             observed_quota = self._quota_fe(api, quota, project=project)
             quota = self._quota_nickname(observed_quota)
@@ -522,11 +576,6 @@ class OperationWorkflows:
         if result.get("pageNumber") != number or result.get("pageSize") != limit:
             raise BackendConnectionError("The job page did not match the requested page.")
         rows = response_list(result, "jobInfoList", limit)
-        if top:
-            values = [row.get(order_column) for row in rows]
-            if (any(type(value) not in (int, float) or not math.isfinite(value) or value < 0 for value in values)
-                    or any(left < right for left, right in zip(values, values[1:]))):
-                raise BackendConnectionError("The source did not return a descending page of the requested job metric.")
         runs = []
         for row in rows:
             instance_id, row_project = row.get("instanceId"), row.get("project")
@@ -538,6 +587,16 @@ class OperationWorkflows:
                     or job_type and row.get("jobType") != job_type
                     or type(started) not in (int, float) or not start <= started < end):
                 raise BackendConnectionError("A source job was outside the requested result scope.")
+            if top:
+                value = row.get(order_column)
+                # ListJobInfos uses -1 for unavailable resource metrics, including on
+                # SQLCost and cancelled jobs. Validate the original scope even for these.
+                if metric != "duration" and value == -1:
+                    continue
+                if type(value) not in (int, float) or value < 0 or (type(value) is float and not math.isfinite(value)):
+                    raise FeatureUnavailableError("The source returned an invalid job metric.", context=origin)
+                if runs and runs[-1]["metricValue"] < value:
+                    raise FeatureUnavailableError("The source job metrics are not in descending order.", context=origin)
             runs.append({
                 "jobRef": {"project": row_project, "instanceId": instance_id},
                 "status": row.get("status"), "owner": row.get("jobOwner"), "signature": row.get("signature"),
@@ -559,6 +618,9 @@ class OperationWorkflows:
         if status or job_type:
             data["filters"] = {key: value for key, value in (("status", status), ("jobType", job_type)) if value}
         if top:
+            # Offsets and total refer to the unfiltered source page.
+            data["coverage"].update(sourceRows=len(rows), unavailableMetricRows=len(rows) - len(runs),
+                                    complete=number == 1 and len(runs) == data["total"])
             data.update(metric=metric, sourceField=order_column, order="descending",
                         scope="principal" if principal else {"project": project, "quota": quota})
         return data
@@ -650,11 +712,31 @@ class OperationWorkflows:
 
     def _ops_logview_instance(self, api, target):
         route = logview_route(target)
-        parser_response = api.read("GetTaskType", f"{route}/taskType", query={"h": " "})
+        message = "No usable parser type was returned for the exact instance."
+        try:
+            parser_response = api.read("GetTaskType", f"{route}/taskType", query={"h": " "})
+        except NotFoundError as exc:
+            # Public POP maps expired LogView records to an HTTP error.
+            context = exc.context or {}
+            if context.get("httpStatus") != 404 or context.get("sourceCode") != "OBJECT_NOT_EXIST":
+                raise
+            parser_response = {"requestId": context.get("requestId"), "httpCode": 404,
+                               "errorCode": "OBJECT_NOT_EXIST"}
         parser_type = parser_response.get("data")
         parser_origin = api.provenance("GetTaskType", parser_response.get("requestId"), service="MaxCompute")
+        # The regional endpoint can return the same error in PopResult, or omit null data.
+        status = parser_response.get("httpCode")
+        code = parser_response.get("errorCode")
+        missing = status == 404 and code in ("OBJECT_NOT_EXIST", "ODPS-0424111")
+        empty = (status in (None, 200) and not code and not parser_response.get("errorMsg")
+                 and ("data" in parser_response or parser_origin["requestId"])
+                 and parser_response.keys() <= {"requestId", "RequestId", "data", "httpCode", "errorCode",
+                                                "errorMsg", "Success", "isSuccess", "success"})
+        if (parser_type in (None, "") and (missing or empty)
+                and all(parser_response.get(key, True) is True for key in ("Success", "isSuccess", "success"))):
+            raise FeatureUnavailableError(message, context={**parser_origin, "sourceCode": "LOGVIEW_PARSER_UNAVAILABLE"})
         if not isinstance(parser_type, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", parser_type):
-            raise BackendConnectionError("No usable parser type was returned for the exact instance.", context=parser_origin)
+            raise BackendConnectionError(message, context=parser_origin)
         return route, parser_type, parser_origin
 
     def _ops_logview_details(self, api, target, section, limit):
@@ -710,7 +792,7 @@ class OperationWorkflows:
         )
         if (value.get("projectName") != target["project"] or value.get("id") != target["instanceId"]
                 or value.get("regionId") != api.region):
-            raise BackendConnectionError("The source did not identify the requested project, region and instance.")
+            raise BackendConnectionError("The source did not identify the requested project, region and instance.", context=origin)
         status = value.get("status")
         context = {"instanceId": value["id"], "project": value["projectName"], "region": value["regionId"],
                    "parserType": parser_type, "timeUnit": "epoch_milliseconds"}
@@ -815,10 +897,56 @@ class OperationWorkflows:
             "parserProvenance": parser_origin,
         }
 
+    def _ops_job_sections(self, api, request):
+        target, sections = request.get("target"), request["sections"]
+        logview_route(target)
+        if ("view" in request or len(sections) > len(JOB_EVIDENCE_SECTIONS)
+                or any(not isinstance(name, str) or name not in JOB_EVIDENCE_SECTIONS for name in sections)
+                or len(set(sections)) != len(sections)):
+            raise ValidationError("Select up to nine distinct job sections. Request mv-refresh separately with a view.")
+        limited = LOGVIEW_DETAILS_SECTIONS | {"timeline"}
+        if "limit" in request:
+            limit = request["limit"]
+            maximum = 50 if "timeline" in sections else 100
+            if not limited.intersection(sections) or type(limit) is not int or not 1 <= limit <= maximum:
+                raise ValidationError(f"Use a limit from 1 to {maximum} for timeline or LogView details.")
+
+        results, statuses = {}, {}
+        failure = None
+        complete = True
+        for name in sections:
+            item = {"target": target, "sections": [name]}
+            if "limit" in request and name in limited:
+                item["limit"] = request["limit"]
+            operation = "job_rule_check" if name == "rules" else "job_execution_evidence_get"
+            try:
+                data = self._ops_job_evidence(api, operation, item)
+            except MaxCError as exc:
+                unavailable = isinstance(exc, (FeatureUnavailableError, NotFoundError))
+                statuses[name] = "unavailable" if unavailable else "failed"
+                results[name] = {"status": statuses[name], "error": exc.to_payload().to_dict()}
+                complete = False
+                if not unavailable and failure is None:
+                    failure = exc
+            else:
+                key = "sourceEntity" if name == "source-entity" else name
+                statuses[name] = data["sectionStatus"][key]
+                results[name] = {"status": statuses[name], "data": data}
+                complete &= statuses[name] == "available" and data.get("coverage", {}).get("complete", False)
+        result = {"target": target, "sections": results, "sectionStatus": statuses, "coverage": {"complete": complete}}
+        # Keep access denials and source integrity errors nonzero even when a
+        # different, explicitly requested section was available.
+        if failure is not None:
+            failure.context = {**(failure.context or {}), **result}
+            raise failure
+        return result
+
     def _ops_job_evidence(self, api, operation, request):
         fields(request, ("target", "sections", "limit", "view"))
         target = request.get("target")
         sections = request.get("sections", ["context"])
+        if operation == "job_execution_evidence_get" and isinstance(sections, list) and len(sections) > 1:
+            return self._ops_job_sections(api, request)
         logview_detail = isinstance(sections, list) and len(sections) == 1 and isinstance(
             sections[0], str) and sections[0] in LOGVIEW_DETAILS_SECTIONS
         if "limit" in request and sections != ["timeline"] and not logview_detail:
@@ -857,19 +985,20 @@ class OperationWorkflows:
             source_status = result.get("status")
             source_status = source_status if isinstance(source_status, str) and len(source_status) <= 128 else None
             rules = normalize_scene_results(result.get("sceneResults"), target, rule_origin) if source_status == "Success" else []
-            code = {
-                "InProgress": "OPS_RULE_EVALUATION_PENDING", "Failed": "OPS_RULE_EVALUATION_FAILED",
-                "Success": "OPS_RULE_EVALUATION_COMPLETENESS_UNPROVEN" if rules else "OPS_RULE_EMPTY_RESULT_UNPROVEN",
-            }.get(source_status, "OPS_RULE_EVALUATION_STATUS_UNKNOWN")
+            # Report this lookup only. Stored rows cannot certify exhaustive evaluation
+            # or decide whether a caller may read other evidence for the same job.
+            status = {"Success": "completed", "InProgress": "pending", "Failed": "failed"}.get(
+                source_status, "unavailable",
+            )
+            availability = "available" if status == "completed" else "unavailable"
             return {
-                "operation": operation, "status": "blocked", "code": code,
+                "operation": operation, "status": status,
                 "target": target, "sourceStatus": source_status, "rules": rules,
-                "ruleStatus": "unavailable", "storedResultsReadStatus": "completed" if rules else "unavailable",
-                "evaluationStatus": {"InProgress": "pending", "Failed": "failed"}.get(source_status, "unknown"),
+                "ruleStatus": availability, "storedResultsReadStatus": "completed" if status == "completed" else "unavailable",
+                "evaluationStatus": status if status in ("pending", "failed") else "unknown",
                 "provenance": {**rule_origin, "visibility": "Private"},
-                "sectionStatus": {"rules": "unavailable"},
+                "sectionStatus": {"rules": availability},
                 "coverage": {"complete": False, "returned": len(rules), "exhaustiveRuleCoverageProven": False},
-                "continuation": {"allowed": False, "reason": code, "target": target},
                 "requiresCommittedEvidenceRef": bool(rules),
                 "limitations": ["Stored candidate rows do not prove that all rules finished evaluation."],
             }
@@ -933,21 +1062,23 @@ class OperationWorkflows:
                     "The current quota inventory cannot resolve the internal name uniquely; supply the exact nickname or parent."
                 ) from None
             quota = self._read_quota_fe(api, path_id(candidates[0].nickname), tenant_id)
+        observed_parent = fe_quota_parent(quota)
         if (not quota_matches(target, quota.nickname, quota.name) or quota.region_id != api.region
                 or tenant_id and str(quota.tenant_id or "") != tenant_id
-                or parent and not quota_matches(parent["name"], quota.parent_nickname, quota.parent_name)
+                or parent and not quota_matches(parent["name"], observed_parent["nickname"], observed_parent["name"])
                 or root is not None and (quota.parent_id != root.id or quota.id != regional.get("id"))):
             raise BackendConnectionError("The FE did not verify the exact Quota scope.")
         if ref.get("level") is not None:
-            actual = "secondary" if (quota.parent_id or quota.parent_name or quota.parent_nickname) else "primary"
+            actual = "secondary" if any(observed_parent.values()) else "primary"
             if actual != ref["level"]:
                 raise ValidationError("The supplied Quota level conflicts with the verified Quota identity.")
         return quota
 
     def _quota_nickname(self, quota):
         result = {"name": path_id(quota.nickname)}
-        if quota.parent_nickname:
-            result["parent"] = {"name": path_id(quota.parent_nickname)}
+        parent = fe_quota_parent(quota)["nickname"]
+        if parent:
+            result["parent"] = {"name": path_id(parent)}
         return result
 
     def _regional_quota(self, api, ref, *, tunnel=False):
@@ -1115,7 +1246,26 @@ class OperationWorkflows:
                 "provenance": origin}
 
     def _ops_user_permissions(self, api, _operation, request):
-        fields(request, ("project", "userName"))
+        if isinstance(request, dict) and "principals" in request:
+            fields(request, ("principals", "detailLevel"))
+            principals, level = request["principals"], request.get("detailLevel", "summary")
+            if not isinstance(principals, list) or not 1 <= len(principals) <= 100 or level not in ("summary", "full"):
+                raise ValidationError("Supply 1 to 100 project/user pairs and a summary or full detail level.")
+            pairs = []
+            for target in principals:
+                fields(target, ("project", "userName"))
+                user = source_id(target.get("userName"))
+                sql_principal(user)
+                pairs.append((short_name(target.get("project")), user))
+            return read_permission_batch(pairs, level, lambda target: self._user_permission_document(api, target))
+        return self._user_permission_document(api, request)
+
+    @staticmethod
+    def _user_permission_document(api, request):
+        fields(request, ("project", "userName", "detailLevel"))
+        level = request.get("detailLevel", "full")
+        if level not in ("summary", "full"):
+            raise ValidationError("Use summary or full for detailLevel.")
         project = short_name(request.get("project"))
         user_name = source_id(request.get("userName"))
         action = "ListUserPermissionsByProject"
@@ -1132,7 +1282,7 @@ class OperationWorkflows:
         }
         if "userInfoPermission" in envelope:
             result["permissions"] = data
-        return result
+        return permission_evidence(result, level) if level == "summary" else result
 
     def _ops_table_grants(self, api, _operation, request):
         fields(request, ("project", "schema", "table"))
@@ -1657,6 +1807,9 @@ class OperationWorkflows:
             if (request.get("level", level) != level
                     or request.get("grain", "snapshot") != "snapshot" or request.get("metrics", ["size"]) != ["size"]):
                 raise ValidationError("Select a dated storage size snapshot in the requested scope.")
+            if kind == "project" and set(scope) == {"kind", "name"}:
+                limit, cursor = page(request.get("page"), default=50)
+                return rank_project_storage(self, api, short_name(scope["name"]), scope_date, limit, cursor)
             if scope == {"kind": "principal"} and "page" not in request:
                 data, origin = api.maxcompute("GetStorageSizeSummary", "/api/v1/observations/analysis/storage/size",
                                               query={"date": scope_date})

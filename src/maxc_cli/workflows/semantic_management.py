@@ -4,6 +4,7 @@ import json
 import re
 from datetime import date
 
+from ..auth.settings import environment_sts_account_id
 from ..contracts.semantic import (
     LINEAGE_SECTION,
     SECTIONS,
@@ -21,6 +22,7 @@ from ..contracts.semantic import (
 )
 from ..exceptions import ValidationError
 from ..models import action
+from ..runtime.invocation import current_cli_entry_point
 
 SOURCES = ("USER_DRAFT", "SYSTEM_SUGGESTIONS", "PUBLISHED")
 GENERATION_SCOPES = (
@@ -72,10 +74,33 @@ def project_sections(content, selection, *, metadata_only):
     }
 
 
+def _package_namespace(backend, namespace):
+    hint = environment_sts_account_id(getattr(backend, "resolved_auth", None))
+    if hint is None:
+        return namespace_id(namespace if namespace is not None else backend.semantic_namespace())
+
+    account = namespace_id(hint)
+    if namespace is not None and namespace_id(namespace) != account:
+        raise ValidationError("--namespace conflicts with MAXCOMPUTE_ACCOUNT_ID.")
+    identity, _ = backend.whoami_info()
+    verified = identity.get("semantic_namespace")
+    if verified is not None:
+        if verified != account:
+            raise ValidationError("MAXCOMPUTE_ACCOUNT_ID conflicts with the account returned by whoami.")
+        return account
+
+    # A RAM principal can be identified without knowing its parent account.
+    principal = identity.get("principal_id")
+    if (identity.get("principal_type") not in {"RAM_USER", "RAM_ROLE"} or not principal
+            or principal in {account, "p4_" + account, "v4_" + account}):
+        raise ValidationError("Cannot use this identity and MAXCOMPUTE_ACCOUNT_ID for semantic packages.")
+    return account
+
+
 class SemanticManager:
     def __init__(self, backend, namespace):
         self.backend = backend
-        self.namespace = namespace_id(namespace if namespace is not None else backend.semantic_namespace())
+        self.namespace = _package_namespace(backend, namespace)
         self.warnings = []
         self.actions = []
 
@@ -188,7 +213,7 @@ class SemanticManager:
     @staticmethod
     def confirm(yes):
         if not yes:
-            raise ValidationError("This mutation requires --yes for the exact reviewed target and content.")
+            raise ValidationError("Confirm the exact reviewed target and content with --yes --allow-write.")
 
     def overview(self, name, *, expected_spec_id, sections, metadata_only):
         selection = selected_sections(None if sections == "all" else sections) if sections is not None else []
@@ -263,10 +288,17 @@ class SemanticManager:
         selection = selected_sections(sections)
         hashes = {}
         if section_hashes is not None:
-            try:
-                hashes = json.loads(section_hashes)
-            except ValueError as exc:
-                raise ValidationError("--section-hashes requires a JSON object.") from exc
+            if isinstance(section_hashes, list):
+                for entry in section_hashes:
+                    section, _, value = entry.partition("=")
+                    if not value or section in hashes:
+                        raise ValidationError("Use --section-hash SECTION=sha256:HEX once per selected section.")
+                    hashes[section] = value
+            else:
+                try:
+                    hashes = json.loads(section_hashes)
+                except (TypeError, ValueError) as exc:
+                    raise ValidationError("--section-hashes requires a JSON object.") from exc
             if (not isinstance(hashes, dict) or not set(hashes) <= set(selection)
                     or any(not isinstance(value, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", value)
                            for value in hashes.values())):
@@ -348,13 +380,13 @@ class SemanticManager:
                         }
                     else:
                         projection["readNext"]["argv"] = [
-                            "maxc", "semantic", "context", "search",
+                            *current_cli_entry_point().split(), "semantic", "context", "search",
                             "--namespace=" + identity["namespace"],
                             "--name=" + identity["specName"],
                             "--expected-spec-id=" + identity["specId"],
                             "--revision=" + document["revisionId"],
                             "--sections=" + ",".join(next_sections),
-                            "--section-hashes=" + json.dumps(next_hashes, ensure_ascii=False, separators=(",", ":")),
+                            *[f"--section-hash={key}={value}" for key, value in next_hashes.items()],
                             "--max-packages=1", "--max-tokens=" + str(max(10000, max_tokens)), "--json",
                         ]
                 return projection
@@ -614,7 +646,11 @@ class SemanticManager:
             return self.apply_suggestions(name, **options)
         if operation == "create":
             self.confirm(options.get("yes"))
-            definition = read_json(options["file"])
+            definition = options.get("definition")
+            if definition is None:
+                if not options.get("file"):
+                    raise ValidationError("Create requires at least one --table PROJECT.[SCHEMA.]TABLE.")
+                definition = read_json(options["file"])
             obj = writable_object(definition)
             if "dataScope" not in obj:
                 raise ValidationError("Create requires dataScope.dataReferences in --file.")
@@ -629,20 +665,27 @@ class SemanticManager:
                 raise SemanticError("SEMANTIC_WRITE_UNCERTAIN", "Create was accepted but readback could not verify it. Reconcile the named object before retrying.", context={"specId": created["specId"]}) from exc
             return created
         if operation in ("diff", "apply"):
-            document = read_json(options["file"])
+            definition = options.get("definition")
+            document = read_json(options["file"]) if definition is None else {}
             if operation == "apply":
                 self.confirm(options.get("yes"))
                 if not options.get("plan_digest"):
                     raise ValidationError("Apply requires --plan-digest from a reviewed semantic diff.")
             include_lineage = isinstance(document.get("content"), dict) and LINEAGE_SECTION in document["content"]
             current = self.read(name, include_lineage=include_lineage)
+            if definition is not None:
+                # Reuse the snapshot and digest guards of exported drafts. Scope
+                # changes initialize a first draft but never rewrite existing content.
+                obj = writable_object(definition)
+                content = obj.get("dataScope", current["content"]) if current["revisionId"] is None else {}
+                document = {**current, "object": obj, "content": content}
             plan = change_plan(document, current)
             if any(path in plan["updateMask"] for path in ("description", "tags", "dataScope.dataReferences")):
                 self.warnings.append("Metadata/dataScope has no server-side CAS. This plan checks the latest observation but cannot prevent a concurrent metadata write.")
             if operation == "diff":
                 return plan
             if options["plan_digest"] != plan["planDigest"]:
-                raise SemanticError("SEMANTIC_PLAN_CHANGED", "The reviewed plan no longer matches this file and remote snapshot. Review a new diff.")
+                raise SemanticError("SEMANTIC_PLAN_CHANGED", "The reviewed plan no longer matches these edits and the remote snapshot. Review a new diff.")
             if not plan["updateMask"]:
                 return {"applied": False, "reason": "no changes", "revisionId": current["revisionId"]}
             params = {"updateMask": ",".join(plan["updateMask"])}

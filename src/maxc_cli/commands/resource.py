@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
-from ..commands.registry import _add_required_subparsers, _csv_arg_list, _make_parser
+from ..commands.registry import _add_required_subparsers, _make_parser
 from ..contracts.native_operations import (
     PACKAGE_OBJECT_TYPES,
     PROJECT_PROPERTY_VALUES,
@@ -26,48 +26,54 @@ if TYPE_CHECKING:
 
 
 def _add_ops_write_leaf(parent, verb, command, operation):
+    from . import write_options
+
     leaf = _make_parser(parent, verb, command, help=f"{verb.replace('-', ' ').capitalize()} via {operation.action}")
-    payload = leaf.add_mutually_exclusive_group()
-    payload.add_argument("--request-json", help="Exact typed request as one JSON object")
-    payload.add_argument("--request-file", help="File containing the exact typed JSON request")
-    leaf.add_argument("--json", action="store_true", help="Emit the v2 JSON envelope")
     leaf.set_defaults(handler=_handle_ops_write, resolved_command=command, maxc_contract=CommandContract(write_opt_in=True))
     if command in _NATIVE_CREATE_TARGETS:
-        leaf.add_argument("name", nargs="?", help="Name for an empty resource")
-        leaf.add_argument("--project", help="Project for an empty resource")
-    elif command == "meta.project.update-description":
-        leaf.add_argument("--project", help="Target MaxCompute project")
-        leaf.add_argument("--description", help="New project description")
+        leaf.add_argument("name", nargs="?", help="Required resource name")
     elif command == "meta.project.update-properties":
-        leaf.add_argument("--project", help="Target MaxCompute project")
-        leaf.add_argument("--key", choices=PROJECT_PROPERTY_VALUES, help="Project property to update")
-        leaf.add_argument("--value", help="New property value")
+        leaf.add_argument("--key", choices=PROJECT_PROPERTY_VALUES, help="Project property odps.sql.validate.orderby.limit")
+        leaf.add_argument("--value", choices=("true", "false"), help="New value for --key (true or false)")
+    write_options.add_arguments(leaf, command)
+    leaf.add_argument("--json", action="store_true", help="Emit the v2 JSON envelope")
+    payload = leaf.add_mutually_exclusive_group()
+    payload.add_argument("--request-json", help="Legacy typed JSON object instead of business arguments")
+    payload.add_argument("--request-file", help="Legacy typed JSON file instead of business arguments")
 
 
 def _handle_ops_write(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> None:
+    from . import write_options
+
     command = args.resolved_command
-    native_fields = {
-        "meta.project.update-description": ("description",),
-        "meta.project.update-properties": ("key", "value"),
-    }.get(command, ())
     target = _NATIVE_CREATE_TARGETS.get(command)
-    if target or native_fields:
-        fields = ("project", "name") if target else ("project", *native_fields)
-        values = {field: getattr(args, field) for field in fields}
-        if args.request_file is None and args.request_json is None:
-            if any(value is None for value in values.values()):
-                raise ValidationError("Supply every named resource argument or a typed JSON request.")
-            project = values.pop("project")
-            if target:
-                envelope = app.native_create(command, target, project, values["name"])
-            else:
-                envelope = app.native_project(command, project, **values)
+    fields = write_options.values(args)
+    property_pair = command == "meta.project.update-properties" and (args.key is not None or args.value is not None)
+    if fields is None:
+        if (target and args.name is not None) or property_pair:
+            raise ValidationError("Do not combine --request-json or --request-file with business arguments.")
+    elif target:
+        if not args.name:
+            raise ValidationError("Supply the resource name before --project.")
+        if len(fields) == 1:
+            envelope = app.native_create(command, target, fields["project_name"], args.name)
             _emit_envelope(envelope, args=args, stdout=stdout, default_format="json")
             return
-        if any(value is not None for value in values.values()):
-            raise ValidationError("Use either named resource arguments or a typed JSON request.")
+        fields[target + "_name"] = args.name
+    elif property_pair or command == "meta.project.update-description":
+        project = fields.pop("project_name")
+        if property_pair:
+            if fields or args.key is None or args.value is None:
+                raise ValidationError("Supply --key and --value together, without other project settings.")
+            fields = {"key": args.key, "value": args.value}
+        envelope = app.native_project(command, project, **fields)
+        _emit_envelope(envelope, args=args, stdout=stdout, default_format="json")
+        return
+    request = write_options.request(command, fields) if fields is not None else None
     try:
-        if args.request_file:
+        if request is not None:
+            raw = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode()
+        elif args.request_file:
             with Path(args.request_file).open("rb") as source:
                 raw = source.read(96 * 1024 + 1)
         elif args.request_json is not None:
@@ -76,12 +82,19 @@ def _handle_ops_write(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) ->
             raise ValueError("request missing")
         if len(raw) > 96 * 1024:
             raise ValueError("request too large")
-        request = json.loads(raw)
-        if not isinstance(request, dict):
-            raise ValueError("expected object")
-        json.dumps(request, allow_nan=False)
+        if request is None:
+            request = json.loads(raw)
+            if not isinstance(request, dict):
+                raise ValueError("expected object")
+            json.dumps(request, allow_nan=False)
     except (OSError, ValueError, RecursionError) as exc:
+        if fields is not None:
+            raise ValidationError("Keep the combined arguments within 96 KiB of UTF-8 data.") from exc
         raise ValidationError("Supply a single JSON object of at most 96 KiB.") from exc
+    if fields is not None and command in {"quota.plan.create", "quota.plan.update"}:
+        from ..workflows.operation_writes import complete_quota_plan
+
+        request = complete_quota_plan(app.backend, command, request)
     envelope = app.ops_write(args.resolved_command, request)
     _emit_envelope(envelope, args=args, stdout=stdout, default_format="json")
 
@@ -102,6 +115,27 @@ def _add_metadata_batch_args(parser, *, example=None, guidance=None):
 def _add_ops_command(commands, name, command, operation, summary):
     example = OPS_REQUEST_EXAMPLES.get(command)
     request_help = "Example request JSON for --stdin or --file\n" + json.dumps(example) if example is not None else None
+    if command == "auth.user-permissions":
+        request_help += ('\nA single project and userName default to "detailLevel": "full". '
+                         'Use "detailLevel": "summary" for a bounded sample. Do not mix this pair with principals.'
+                         '\n\nBatch request for 1 to 100 exact project/user pairs before deduplication (default summary)\n'
+                         + json.dumps({"principals": [example], "detailLevel": "summary"})
+                         + "\nUse original user names. Retry only detailPrincipals with detailLevel full. "
+                         "Missing fields remain unknown. Inspect complete and each item for failures.")
+    if command == "storage.usage":
+        request_help += ("\n\nExact table snapshot, preserving the requested schema\n"
+                         + json.dumps({"scope": {"kind": "table", "project": "my_proj", "schema": "sales",
+                                                 "name": "orders"}, "date": "20261217"})
+                         + "\n\nRank tables by size across the project's current caller-visible schemas\n"
+                         + json.dumps({"scope": {"kind": "project", "name": "my_proj"},
+                                       "date": "20261217", "page": {"limit": 10}})
+                         + "\nCheck coverage.complete and failedSchemas before using the ranking. "
+                         "Pass nextCursor as page.cursor with unchanged scope, date and limit.")
+    if command == "job.top":
+        request_help += ("\nUse a window of at most 31 days. Above seven days, return the merged Top N "
+                         "from seven-day windows without a cursor. For shorter windows, follow nextCursor "
+                         "even on empty pages. Resource metrics of -1 are excluded and counted in "
+                         "coverage.unavailableMetricRows. Total counts source jobs, including excluded rows.")
     if command.startswith("job.periodic-task."):
         request_help += ("\n\nProject is required; schema is optional. Without schema the source uses its "
                          "project-level scope, not all schemas.")
@@ -121,7 +155,12 @@ def _add_ops_command(commands, name, command, operation, summary):
                          "minimum and maximum samples instead of the full series; coverage is unchanged.")
     if command == "storage.trend":
         request_help += ('\nUse "aggregation": "date" or "type" for a source storage aggregate. '
-                         'Omit "types" and optionally set "statsType" to "STORAGE_TYPE" or "PROJECT".')
+                         'Omit "types" and optionally set "statsType" to "STORAGE_TYPE" or "PROJECT".'
+                         '\n\nCurrent account in this region for one day (yyyyMMdd in TIMEZONE)\n'
+                         + json.dumps({"scope": {"kind": "principal"}, "date": "20261201",
+                                       "metric": "size", "aggregation": "type"})
+                         + '\nUse this scope only for an explicit account request. Keep the reported units. '
+                         'The "$sum" row is the total.')
     if command == "quota.get":
         request_help += ('\nUse "sections": ["detail"] with an exact Quota reference for regional billing, '
                          'configured capacities and any child Quotas returned by the source.')
@@ -163,6 +202,9 @@ def _add_ops_command(commands, name, command, operation, summary):
 
 
 def _handle_native_security(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> None:
+    from .detail_options import reject_unused
+
+    reject_unused(args)
     command = args.resolved_command
     fields = SECURITY_OPERATIONS[command][2]
     options = {field: getattr(args, field) for field in fields}
@@ -174,64 +216,44 @@ def _handle_native_security(app: MaxCApp, args: argparse.Namespace, stdout: Text
     _emit_envelope(envelope, args=args, stdout=stdout, default_format="json")
 
 
-def _handle_ops(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> None:
+def _read_request(app, args):
+    from . import detail_options, query_options
+
     request = _structured_request(args)
-    command = args.resolved_command
-    operation = args.operation
-    project = getattr(args, "project", None)
-    if getattr(args, "public_command", None) == "project.list" and args.command_view == "inventory":
-        supplied = {key: getattr(args, key, None) for key in ("prefix", "limit", "cursor")}
-        if any(value is not None for value in supplied.values()):
-            if request is not None:
-                raise ValidationError("Use either --file/--stdin or --prefix/--limit/--cursor, not both.")
-            request = {}
-            if supplied["prefix"] is not None:
-                request["prefix"] = supplied["prefix"]
-            page = {key: supplied[key] for key in ("limit", "cursor") if supplied[key] is not None}
-            if page:
-                request["page"] = page
-    if getattr(args, "public_command", None) == "catalog.table.describe" and any(
-            getattr(args, key, None) for key in ("table_name", "project", "schema", "full", "metadata_only")):
-        raise ValidationError(
-            "The catalog view requires an exact JSON target. Omit --view to use the table, project, schema, "
-            "full, and metadata-only command-line options."
-        )
-    if (getattr(args, "public_command", None) == "permission.role.acl.get"
-            and args.command_view == "role" and getattr(args, "schema", None)):
-        raise ValidationError("The role ACL view does not accept --schema. Omit --view to use schema-qualified metadata.")
-    scope_arguments = ("project", "name", "parent", "sections", "instance", "object_name", "key")
-    if request is not None and any(getattr(args, key, None) for key in scope_arguments):
-        raise ValidationError("Use either a structured request or command-line scope flags.")
-    if request is None and command == "auth.grants":
-        request = {"project": project or app.config.default_project}
-    if request is None and command == "schedule.list":
-        request = {}
-    if request is None and getattr(args, "use_view_request", False) and command != "auth.check-table-acl":
-        if not any(getattr(args, key, None) for key in scope_arguments):
-            request = {}
-    if command == "auth.check-table-acl" and request is not None and args.acl_action:
-        raise ValidationError("Use either the JSON request or --operation.")
-    if request is None and command == "auth.check-table-acl":
-        acl_action = (args.acl_action or "").lower()
-        if not args.object_name or not args.project or args.type != "Table" or acl_action not in {"select", "describe"}:
-            raise ValidationError("For a control-plane check, specify the project, table and SELECT or DESCRIBE.")
-        request = {"table": args.object_name, "project": args.project, "action": acl_action}
+    if args.resolved_command == "auth.check-table-acl":
+        if request is not None:
+            if args.project or args.object_name or args.schema or args.acl_action or args.type != "Table":
+                raise ValidationError("Use either --file/--stdin or command-line scope flags.")
+            return request
+        action = (args.acl_action or "").lower()
+        if not args.object_name or not args.project or args.type != "Table" or action not in {"select", "describe"}:
+            raise ValidationError("Use --project, --table and --operation Select or Describe for a control-plane check.")
+        request = {"table": args.object_name, "project": args.project, "action": action}
         if args.schema:
             request["schema"] = args.schema
-    if request is None and command == "job.evidence":
-        request = {"target": {"project": project or app.config.default_project, "instanceId": args.instance}}
-        if args.sections:
-            request["sections"] = _csv_arg_list(args.sections)
-    if command == "job.evidence" and request and request.get("sections") == ["rules"]:
-        operation = "job_rule_check"
-    if request is None and command in {"quota.list", "quota.get"}:
-        request = {"project": project} if project else {}
-        if command == "quota.get":
-            request["quota"] = {"name": args.name}
-            if args.parent:
-                request["quota"]["parent"] = {"name": args.parent}
+        return request
+    if getattr(args, "detail_views", None):
+        detail = detail_options.build(args, request)
+        if detail is not None:
+            return detail
+    if request is not None:
+        scope = {"project", "name", "parent", "sections", "instance", "object_name", "key"}
+        if any((key in scope or key.startswith("op_")) and value is not None for key, value in vars(args).items()):
+            raise ValidationError("Use either --file/--stdin or command-line scope flags.")
+        return request
+    default_project = getattr(getattr(app, "config", None), "default_project", None)
+    request = query_options.build(args, default_project=default_project)
     if request is None:
-        raise ValidationError("Supply a JSON request through --file or --stdin.")
+        raise ValidationError("Check the required arguments and available views with -h.")
+    return request
+
+
+def _handle_ops(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> None:
+    command = args.resolved_command
+    operation = args.operation
+    request = _read_request(app, args)
+    if command == "job.evidence" and request.get("sections") == ["rules"]:
+        operation = "job_rule_check"
     tunnel_summary = getattr(args, "tunnel_summary", None)
     if tunnel_summary is not None:
         if "metric" in request:
@@ -247,7 +269,10 @@ def _handle_ops(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> None:
         if key in request and request[key] != value:
             raise ValidationError(f"The command path selects {key}={value}.")
         request[key] = value
-    envelope = app.ops_read(command, operation, request)
+    if getattr(args, "start_if_missing", False):
+        envelope = app.ops_write("storage.estimate", request)
+    else:
+        envelope = app.ops_read(command, operation, request)
     _emit_envelope(envelope, args=args, stdout=stdout, default_format="json")
 
 
@@ -293,9 +318,11 @@ def _add_native_security(commands, root):
                 "object_type": "Type of object to add or remove",
                 "object_name": "Exact object name",
                 "privilege": "Privilege to grant or revoke",
-                "principal": "Exact user or role principal",
+                "principal": "Exact ODPS principal. Quote 'ALIYUN$account' or 'RAM$account:user' literally",
             }[field]
-            native.add_argument(f"--{field.replace('_', '-')}", required=True, choices=choices, help=field_help)
+            fixed = choices[0] if choices and len(choices) == 1 else None
+            native.add_argument(f"--{field.replace('_', '-')}", required=fixed is None, default=fixed,
+                                choices=choices, help=field_help)
         if "object_name" in required:
             native.add_argument("--schema", help="Exact schema, if the target project uses schemas")
         native.set_defaults(handler=_handle_native_security, resolved_command=command)

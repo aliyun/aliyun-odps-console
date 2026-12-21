@@ -43,10 +43,27 @@ judging whether there is enough context.
 
 ## Create and edit
 
-Create takes a JSON object with `description`, `tags` and required
-`dataScope.dataReferences` (1–20 project/schema/table references). It creates the
-package object, without publishing or manufacturing a Draft. Inspect the exact
-file/name/account before a user-authorized `create ... --yes --allow-write`.
+Use `--table PROJECT.TABLE` or `--table PROJECT.SCHEMA.TABLE` for each of 1–20 distinct
+physical tables. Verify the account, package name and complete scope before the
+user-authorized create. This step creates an unpublished package without a Draft.
+
+```bash
+{{cli}} semantic package create sales --table demo.sales.orders --table demo.sales.users --description 'Order facts' --tag finance --yes --allow-write --user-agent "$UA" --json
+```
+
+For metadata or scope changes, pass `--description`, repeated `--tag`, `--clear-tags`
+or repeated `--table` directly. Tags and tables each replace their complete list.
+An existing Draft keeps its content. A first Draft starts with the selected scope.
+Review `changes` from `diff` and save the returned `planDigest`. Only after approval,
+repeat the same edits with `apply`, the reviewed digest and both confirmations.
+If anything changes, review a fresh diff.
+
+```bash
+{{cli}} semantic package diff sales --description 'Daily order facts' --user-agent "$UA" --json
+{{cli}} semantic package apply sales --description 'Daily order facts' --plan-digest "$PLAN_DIGEST" --yes --allow-write --user-agent "$UA" --json
+```
+
+For edits to content sections, use the exported document in place of the edit flags.
 
 1. Export USER_DRAFT to a new file. A new package yields `revisionId: null`.
 2. Edit only `object` and `content`. Keep identity, endpoint, source and revision

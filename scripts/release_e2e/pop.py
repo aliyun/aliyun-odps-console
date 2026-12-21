@@ -75,7 +75,9 @@ def pop_proxy(root, certificate):
                 else:
                     self.respond({"RequestId": REQUEST_ID, **result})
                 return
-            if action == "GetTenantSetting" and not query:
+            if action == "GetTenant" and not query and not body:
+                data = {"tenantId": "tenant-fixture", "settings": {"modelEnabled": True}}
+            elif action == "GetTenantSetting" and not query:
                 data = dict(settings)
             elif action == "UpdateTenantSetting" and query == {"isOpen": ["false"]}:
                 settings["namespaceSchema"] = False
@@ -172,7 +174,7 @@ def pop_proxy(root, certificate):
                          "parameter": {"minCU": 8, "maxCU": 8}}
                 plan = {"name": "Default", "quota": {**root, "subQuotaInfoList": [child]}}
                 data = {"QueryQuota": root, "GetEffectivePlan": plan, "ListQuotasPlans": {"planList": [plan]},
-                        "GetQuotaSchedule": {"schedules": []}}[action]
+                        "GetQuotaSchedule": []}[action]
             elif action == "QueryQuota":
                 data = {"nickName": "analytics", "name": "analytics", "id": "10001", "tenantId": "123456",
                         "type": "FUXI_OFFLINE", "regionId": "cn-shanghai"}
@@ -304,7 +306,12 @@ def control_plane_commands(cli, proxy, traffic, fe_traffic):
     for name, case in cases["reads"].items():
         if name == "data.preview":
             continue  # Covered against the Tunnel emulator in job_commands.
-        if name in fe_ops.READS:
+        if name == "tenant.get":
+            for args, request in (([], None), (["--stdin"], case["request"])):
+                data = check_exchange(cli, name, args, case["wire"], traffic, request=request)
+                cli.expect(name, data.get("value") == {"tenantId": "tenant-fixture", "settings": {"modelEnabled": True}},
+                           "Current tenant lookup lost its ID or settings")
+        elif name in fe_ops.READS:
             check_fe_exchange(cli, name, [*case.get("args", []), "--stdin"], fe_ops.READS[name], traffic, fe_traffic, request=case["request"])
         else:
             check_exchange(cli, name, [*case.get("args", []), "--stdin"], case["wire"], traffic,

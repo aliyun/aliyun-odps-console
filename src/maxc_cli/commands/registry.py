@@ -130,6 +130,7 @@ _SENSITIVE_ARG_FLAGS = frozenset({
     "--secret-access-key",
     "--security-token",
     "--process-command",
+    "--logview-url",
 })
 
 
