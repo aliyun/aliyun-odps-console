@@ -145,6 +145,8 @@ _FIELDS = {
     "meta.project.set-ip-whitelist": (
         _PROJECT, Field("ip", "Public IP or exact CIDR", "ip_list", repeat=True),
         Field("vpc-ip", "VPC IP or exact CIDR", "vpc_ip_list", repeat=True),
+        Field("clear-ip", "Remove all public allowlist entries", switch=True),
+        Field("clear-vpc-ip", "Remove all VPC allowlist entries", switch=True),
         Field("acknowledge-wide-public-cidr-risk", "Accept risk for a public /16 or wider", switch=True),
     ),
     "meta.project.set-outbound-address": (
@@ -277,7 +279,9 @@ _ROLE_HELP = "Use one of these object types — " + ", ".join(_ROLE_TYPES) + ". 
 _PACKAGE_HELP = "Use one of these resource types — " + ", ".join(_PACKAGE_TYPES) + ". Use comma-separated privileges."
 _NOTES = {
     "meta.project.update-properties": "Use --key with --value, or set one or more named settings such as --allow-full-scan false.",
-    "meta.project.set-ip-whitelist": "Supply --ip or --vpc-ip. Each supplied list replaces its current entries (up to 256).\n"
+    "meta.project.set-ip-whitelist": "Use --ip or --vpc-ip to replace a list (up to 256). Keep your own address in scope.\n"
+                                     "To empty a list use --clear-ip or --clear-vpc-ip. Clearing both may remove access restrictions.\n"
+                                     "Omitted lists are unchanged.\n"
                                      "Use unique addresses or aligned networks. A /0 network is prohibited.",
     "meta.project.set-outbound-address": "Check network project egress list first. Supply --old-address or --from-empty,\n"
                                          "then --new-address or --clear. Repeat each address flag for the complete list (up to 200).\n"
@@ -460,7 +464,13 @@ def request(command, data):
         changes.discard("acknowledge_wide_public_cidr_risk")
         if changes.isdisjoint(data):
             raise ValidationError("Supply a change. " + _NOTES[command])
-    if command == "meta.project.set-outbound-address":
+    if command == "meta.project.set-ip-whitelist":
+        for key, flag in (("ip_list", "clear_ip"), ("vpc_ip_list", "clear_vpc_ip")):
+            if data.pop(flag, False):
+                if key in data:
+                    raise ValidationError("Choose entries or clear the same list, not both.")
+                data[key] = []
+    elif command == "meta.project.set-outbound-address":
         for key, empty in (("old_address_list", "from_empty"), ("new_address_list", "clear")):
             if (key in data) == bool(data.pop(empty, False)):
                 raise ValidationError(_NOTES[command])

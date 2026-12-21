@@ -111,6 +111,13 @@ class SignedOpenAPI:
                 raise ValidationError(f"OpenAPI rejected the Quota request: {code}.", context=context) from exc
             message = getattr(exc, "message", "")
             if str(status) == "400" and code == "ILLEGAL_ARGUMENT" and isinstance(message, str):
+                if action == "GetAutoMvDetail" and "cannot find auto mv, name:" in message.lower():
+                    raise NotFoundError(
+                        "The requested automatic materialized view was not found.",
+                        suggestion="Check the project, schema and name with maxc optimize materialized-view auto list "
+                                   "--view project --project PROJECT --from YYYY-MM-DD --to YYYY-MM-DD.",
+                        context=context,
+                    ) from exc
                 if action == "ListJobMetric":
                     lag = re.search(r"\brecent (1|24) hours data is not ready\.", message)
                     if lag:

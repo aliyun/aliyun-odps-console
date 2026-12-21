@@ -145,6 +145,10 @@ def configure(parser, path):
                       "Only after approval, use --start-if-missing --allow-write to create a project estimate.")
     heading = "Examples (required inputs per view)" if any(routes) else "Example"
     blocks.append(heading + "\n" + "\n".join(lines))
+    if path == "optimize.materialized-view.auto.get":
+        blocks.append("Use a name from optimize materialized-view auto list --view project --project my_proj "
+                      "--from 2026-01-01 --to 2026-01-02. Supply --schema for a view in a named schema. "
+                      "For a manually created view use optimize materialized-view get.")
     if path == "project.properties.get":
         blocks.append("Omit --key for all properties. For one raw property:\n"
                       "  maxc project properties get --project my_proj --key odps.namespace.schema")

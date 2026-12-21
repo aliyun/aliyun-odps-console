@@ -225,3 +225,24 @@ def test_outbound_rejects_implicit_or_conflicting_lists(parser, options):
     args = parser.parse_args(["network", "project", "egress", "update", "--project", "p", *options, "--allow-write"])
     with pytest.raises(ValidationError):
         dispatch(args)
+
+
+@pytest.mark.parametrize(("options", "expected"), [
+    (["--clear-ip"], {"ipList": ""}),
+    (["--clear-vpc-ip"], {"vpcIpList": ""}),
+    (["--clear-vpc-ip", "--clear-ip"], {"ipList": "", "vpcIpList": ""}),
+    (["--ip", "192.0.2.1", "--clear-vpc-ip"], {"ipList": "192.0.2.1", "vpcIpList": ""}),
+])
+def test_explicit_ip_list_clear_preserves_other_fields(parser, options, expected):
+    args = parser.parse_args(["network", "project", "ip-allowlist", "update", "--project", "p", *options, "--allow-write"])
+    key, payload = dispatch(args).ops_write.call_args.args
+    _, body = _request_parts(OPS_WRITES[key], payload, "cn-shanghai")
+    assert json.loads(body) == {"ipWhiteList": expected}
+
+
+@pytest.mark.parametrize("name", ["ip", "vpc-ip"])
+def test_ip_list_clear_rejects_conflicts(parser, name):
+    args = parser.parse_args(["network", "project", "ip-allowlist", "update", "--project", "p",
+                              "--" + name, "192.0.2.1", "--clear-" + name, "--allow-write"])
+    with pytest.raises(ValidationError):
+        dispatch(args)
