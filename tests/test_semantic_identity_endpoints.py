@@ -91,3 +91,28 @@ def test_dbt_source_command_is_not_in_generic_cli():
     from maxc_cli.cli import _command_manifest, build_parser
     commands = {c["command"] for c in _command_manifest(build_parser())["commands"]}
     assert "semantic.import-dbt" not in commands
+
+
+@pytest.mark.parametrize(
+    "display,raw_id,principal,kind",
+    [
+        ("RAM$fixture:user", "p4_987", "p4_987", "RAM_USER"),
+        ("RAM$fixture:role/demo", "v4_987", "v4_987", "RAM_ROLE"),
+        ("RAM$fixture:user", "987", "987", "RAM_USER"),
+        ("RAM$fixture:user", 987, "987", "RAM_USER"),
+        ("RAM$fixture:user", "p4_987-extra", None, "RAM_USER"),
+        ("RAM$fixture:user", True, None, "RAM_USER"),
+        ("ALIYUN$fixture", "p4_987", None, "MAIN_ACCOUNT"),
+    ],
+)
+def test_principal_is_not_an_account(display, raw_id, principal, kind):
+    raw = {"DisplayName": display, "ID": raw_id}
+    identity = semantic_account_identity(raw)
+    assert identity["principal_type"] == kind
+    assert identity["principal_id"] == principal
+    assert identity["account_id"] is identity["semantic_namespace"] is None
+    assert semantic_account_identity({**raw, "AccountId": 123})["semantic_namespace"] == "123"
+
+
+def test_numeric_main_account():
+    assert semantic_account_identity({"DisplayName": "ALIYUN$fixture", "ID": 123})["account_id"] == "123"

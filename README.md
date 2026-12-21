@@ -56,18 +56,33 @@ maxc auth whoami --json
 配置文件按 `--config`、`MAXC_CONFIG`、默认配置发现的顺序选择。`auth login`、
 `auth logout` 和 `session set` 等写入命令也使用选中的文件。
 
-## 命令一览
+## 命令与参数
 
-| 家族 | 命令 | 说明 |
-|------|------|------|
-| **query** | `query [run]`, `query cost`, `query explain` | SQL 执行、成本估算、执行计划 |
-| **job** | `submit`, `status`, `wait`, `result`, `cancel`, `diagnose`, `list` | 异步任务全生命周期 |
-| **meta** | `list-tables`, `describe`, `list-functions`, `describe-function`, `search`, `search-columns`, `partitions`, `latest-partition`, `freshness`, `list-projects`, `list-schemas`, `semantic set/get/clear/list-missing` | 元数据发现与语义管理 |
-| **data** | `sample`, `profile`, `upload`, `download` | 数据采样、画像与 CSV/TSV 传输 |
-| **auth** | `login`, `login-external`, `logout`, `whoami`, `can-i` | 认证与权限 |
-| **session** | `set`, `show`, `unset` | 项目/Schema 切换 |
-| **cache** | `build`, `build-status`, `status`, `clear` | 元数据缓存管理 |
-| **agent** | `context`, `doctor`, `manifest`, `skill install/update/uninstall/list/diff/path` | Agent 就绪检查、命令发现与 Skill 管理 |
+从 `aliyun maxc -h` 进入命令树，逐级追加 `-h` 即可查看当前版本的用法。末级帮助会列出必填参数、取值、不同视图的调用方式和示例。独立入口把 `aliyun maxc` 换成 `maxc`。
+
+```bash
+aliyun maxc project properties get --project my_proj
+aliyun maxc data preview --project my_proj --schema default --table orders --limit 5
+aliyun maxc job list --project my_proj --status running
+aliyun maxc catalog table freshness --project my_proj --table orders --table users
+aliyun maxc permission can-i --source control-plane --project my_proj --table orders --operation Select
+aliyun maxc storage estimate -h
+```
+
+普通操作直接传业务参数。多项输入按帮助重复相应参数。旧脚本仍可选择原来支持的请求文件或标准输入，不能同时传入同一请求的业务字段。SQL、CSV、DDL 和导出的语义草稿是业务内容，仍可使用对应的文件选项。涉及写入时，先确认目标、影响范围和版本，再按帮助传入授权与确认参数。
+
+`job list` 不带过滤条件时沿用原有列表。添加状态、配额等过滤条件且省略时间时，首次查询覆盖最近 24 小时。续页时将响应里的 `metadata.window.start` 和 `metadata.window.end` 作为 `--start` 和 `--end` 传回，保持过滤条件及页大小不变。
+
+`storage estimate` 默认只读。部署确认支持只读查询并设置 `MAXCOMPUTE_STORAGE_ESTIMATE_LOOKUP_ONLY_SUPPORTED=1` 后才可使用该模式。只有得到创建估算任务的授权，才可以显式传入 `--start-if-missing --allow-write`。
+
+| 命令组 | 常见用途 |
+|---|---|
+| `query`、`job` | 执行、提交或分析 SQL，跟踪作业和诊断 |
+| `catalog`、`data`、`semantic` | 查元数据、缓存、预览和传输数据、管理语义包 |
+| `project`、`tenant`、`permission` | 项目和租户设置、身份、角色及授权 |
+| `quota`、`billing`、`storage`、`optimize` | 管理资源、核对成本和检查优化建议 |
+| `network`、`recovery`、`schedule`、`dataworks` | 网络、容灾、调度及 DataWorks 只读查询 |
+| `auth`、`session`、`knowledge`、`agent` | 认证、会话、文档检索和 Agent 工具 |
 
 普通命令支持 `--json` 输出 Envelope v2.0 结构化响应。对 Agent 而言应优先
 使用 `--json`。CSV/NDJSON 结果行和 `job wait --stream` 生命周期事件使用各自的记录格式。
@@ -353,9 +368,9 @@ src/maxc_cli/
   同样属于执行上下文：项目安全、访问控制和脱敏参数始终被阻断，强制写入
   仅接受已审查的语句级执行参数。
 - **写入开关**：真实上传、取消作业、修改本地表语义标注、提交 Catalog 语义包变更都需要 `--allow-write`。预览、只读查询和普通本地输出不需要。`--allow-write` 不替代 `--force`、`--yes`、目标/版本校验或服务端权限。`maxc agent mcp serve` 默认只转发明确标为只读的工具；显式允许写入时，客户端仍须为每次写入获取用户批准。
-- **实时诊断与本地卸载**：用 `job diagnose --stream`、`--stdin` 或 `--file` 发起实时诊断时须加 `--allow-write`。卸载已安装的 Skill 时，`agent skill uninstall` 要求 `--force` 和目标目录中的 MaxC 安装标记。
+- **实时诊断与本地卸载**：用 `job diagnose` 的 `--native-rules`、`--question`、`--stream`、`--stdin` 或 `--file` 发起远端诊断须加 `--allow-write`。卸载已安装的 Skill 时，`agent skill uninstall` 要求 `--force` 和目标目录中的 MaxC 安装标记。
 - **原生 ODPS 创建**：`maxc catalog schema create <name> --project <project> --allow-write`、`maxc permission package create <name> --project <project> --allow-write` 和 `maxc permission role create <name> --project <project> --allow-write` 使用原生 ODPS 接口，不回退到 OpenAPI。成功后请独立读回；结果不确定时先读回，不要直接重试创建。
-- **原生 ODPS 权限与属性**：`permission package add-object`（单表、显式 `Select`）/ `package-remove-object`、`permission role acl grant` / `revoke-table-acl`、`permission role members add` / `revoke-role-member` 每次只变更一个明确目标，读回分别用 `permission package get`、`permission role acl get` 和 `permission role members list`。`project description update` 和 `project properties update` 只发送指定字段，读回用 `project get`；属性先开放 `odps.sql.validate.orderby.limit`，不把项目安全属性或模型切换混入普通属性修改。这些写命令均须显式传 `--allow-write`。
+- **原生 ODPS 权限与属性**：`permission package add-object`（单表、默认 `Select`）/ `permission package remove-object`、`permission role acl grant` / `permission role acl revoke`、`permission role members add` / `permission role members remove` 每次只变更一个明确目标，读回分别用 `permission package get`、`permission role acl get` 和 `permission role members list`。`project description update` 和 `project properties update` 只发送指定字段，读回用 `project get`；属性先开放 `odps.sql.validate.orderby.limit`，不把项目安全属性或模型切换混入普通属性修改。这些写命令均须显式传 `--allow-write`。
 - **项目 Schema 模型**：普通属性可用 `maxc --allow-write project properties update --key odps.sql.validate.orderby.limit --value true --project example`。升级三层模型请用 `maxc --allow-write project enable-schema --project example --confirm-project example`。升级走既有 `UpdateProjectModelTier`，而非改属性或提交 SQL；应视为不可逆，之后用 `project get --project example --key odps.schema.model.enabled` 独立读回。
 - **OAuth 优先**：公共云交互式登录优先 OAuth。只有运行环境明确要求时才用
   AK/SK、STS、环境变量或外部凭证进程。直接 AK/SK 会写入
@@ -414,7 +429,12 @@ The namespace is auto-discovered from verified authenticated account identity wh
 `list`, `get`, `revisions`, `export`, `create`, `diff`, `apply`, `publish`, `delete`.
 `semantic annotation` continues to manage local annotations.
 
-Export a USER_DRAFT, edit its `object`/`content`, review `diff`, then use its
+For ordinary package changes, pass `--description`, repeat `--tag` or `--table`, or use
+`--clear-tags`. Review the `diff` and pass the identical values to `apply` with the
+returned `--plan-digest`, `--yes` and `--allow-write`. The table and tag lists replace
+their respective fields. To create a package, supply at least one `--table`.
+
+For content changes, export a USER_DRAFT, edit its `object`/`content`, review `diff`, then use its
 `planDigest` with `apply --plan-digest ... --yes --allow-write`. Publishing is a separate
 `publish --expected-spec-id ... --expected-revision ... --yes --allow-write` operation.
 Run each command's `--help` for required arguments.

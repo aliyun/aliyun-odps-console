@@ -5,11 +5,15 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import re
 
+from ..contracts.native_operations import SECURITY_OPERATIONS
 from ..exceptions import ValidationError
+from . import detail_options, query_options, semantic_options, write_options
 from .layout import COMMANDS, GROUPS, QUERY_MODES, SECTION_COMMANDS
-from .resource import OPS_REQUEST_EXAMPLES
+from .resource import OPS_REQUEST_EXAMPLES, _handle_ops, _handle_ops_write
 from .samples import SAMPLES
+from .storage import configure_estimate
 
 SUBJECTS = {
     "instance": "Read an exact billed instance",
@@ -35,6 +39,8 @@ def organize_commands(parser, original, *, legacy_query=False):
         routes = section_routes.get(path)
         if routes:
             _configure_sections(target, routes, optional=path in direct)
+        if path == "storage.estimate":
+            configure_estimate(target)
     for mode in QUERY_MODES:
         path = "query." + mode
         parent, summary = definitions["query"]
@@ -51,6 +57,14 @@ def organize_commands(parser, original, *, legacy_query=False):
             target.set_defaults(fixed_query_mode=mode)
         if mode != "run":
             target.set_defaults(manifest_operation=path)
+            # Keep parsing legacy spellings for actionable validation errors, but only
+            # advertise the options this analysis mode actually accepts.
+            supported = {"help", "config", "sql_parts", "project", "schema", "file", "stdin", "json"}
+            if mode != "validate":
+                supported.add("force")
+            for action in target._actions:
+                if action.dest not in supported:
+                    action.help = argparse.SUPPRESS
     for kind, summary in SUBJECTS.items():
         source = "billing.actual"
         parent, _ = definitions[source]
@@ -68,11 +82,70 @@ def organize_commands(parser, original, *, legacy_query=False):
             })
     groups["agent.manifest"].set_defaults(manifest_parser=parser)
     for path, target in groups.items():
-        if target.get_default("handler") and not target.epilog:
+        handler = target.get_default("handler")
+        if handler is None:
+            continue
+        if handler is _handle_ops_write:
+            write_options.configure(target, path)
+        elif handler is _handle_ops:
+            query_options.configure(target, path)
+        elif path.startswith("semantic.") or path == "optimize.vector-index.plan":
+            semantic_options.configure(target, path)
+        if target.get_default("command_views") or target.get_default("request_section"):
+            detail_options.configure(target, path)
+        _arrange_inputs(target, path, handler)
+        if not target.epilog:
             sample = SAMPLES[path]
             if not isinstance(sample, str):
                 sample = "\n".join(sample)
-            target.epilog = "Example\n  " + sample.replace("maxc ", parser.prog + " ", 1)
+            target.epilog = "Example\n  " + sample.replace("\n", "\n  ")
+        if path.startswith("query."):
+            target.description = "Supply one SQL statement inline, via --file or via --stdin. Choose exactly one."
+            if path in {"query.run", "query.submit"}:
+                target.description += (
+                    " With authorization for the exact write, add --force --allow-write. "
+                    "Choose one of --mcqa (v1), --maxqa (v2) or --no-mcqa. --quota is for v2."
+                )
+            if path == "query.run":
+                target.description += " --page-size overrides --max-rows. Use --wait 0 to return a job ID immediately."
+        if path == "project.enable-schema":
+            target.description = ("Upgrade the project to the three-tier Schema model. Treat this as irreversible. "
+                                  "Check the project, then repeat its exact name with --confirm-project.")
+        if parser.prog != "maxc":
+            for field in ("description", "epilog"):
+                value = getattr(target, field)
+                if value:
+                    # The mounted path is already public. Only substitute the program
+                    # name, otherwise "agent skill diff" becomes "agent skill info diff".
+                    setattr(target, field, re.sub(r"(?m)^( *)maxc ", rf"\g<1>{parser.prog} ", value))
+
+
+def _arrange_inputs(parser, path, handler):
+    """Keep compatibility flags parseable without putting them ahead of ordinary inputs."""
+    contract = parser.get_default("maxc_contract")
+    operation = parser.get_default("resolved_command")
+    security = SECURITY_OPERATIONS.get(operation)
+    if ((contract and contract.write_opt_in is True) or (security and security[1])
+            or path in {"project.enable-schema", "job.cancel", "semantic.annotation.set", "semantic.annotation.clear"}):
+        parser._option_string_actions["--allow-write"].business_required = True
+    elif (handler is _handle_ops or parser.get_default("command_views")) and path != "storage.estimate":
+        parser._option_string_actions["--allow-write"].help = argparse.SUPPRESS
+    if handler is _handle_ops_write:
+        inputs = {"request_file", "request_json"}
+    elif handler is _handle_ops or parser.get_default("command_views") or path in {
+        "job.list", "job.diagnose", "catalog.table.freshness",
+    }:
+        inputs = {"file", "stdin"}
+    else:
+        return
+    actions = [a for a in parser._actions if a.dest in inputs and a.help is not argparse.SUPPRESS]
+    if actions:
+        compatibility = parser.add_argument_group("Compatibility input (use instead of business parameters)")
+        if parser.get_default("detail_views"):
+            compatibility.description = "Keep the view selection. The command supplies the section."
+        for action in actions:
+            parser._optionals._group_actions.remove(action)
+            compatibility._group_actions.append(action)
 
 
 def _collect(children, prefix, definitions):
@@ -203,6 +276,7 @@ def _configure_permission(parser):
         if action.dest in {"object_name", "operation"}:
             action.required = False
     parser.set_defaults(command_views={"control-plane": ("auth.check-table-acl", None)})
+    parser.epilog = "The default FE check uses your current identity. File input requires --source control-plane."
 
 
 def _configure_project_properties(parser):

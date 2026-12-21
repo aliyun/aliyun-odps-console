@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-21
+
+### Changed
+- Use business arguments for ordinary resource reads, writes, diagnostic requests, metadata batches, semantic annotations, package changes and vector planning. Existing structured inputs remain available to scripts. Mixing them with ordinary fields now reports a conflict.
+- Discover required arguments, choices, repeatable fields, view-specific examples and confirmations in command help. SQL analysis modes only advertise applicable flags. `query submit` accepts the same `--schema` as `query run`.
+- Filtered `job list` requests without dates use the last 24 hours. Repeat the response window with the cursor for subsequent pages. Unfiltered lists keep the existing default of 20 jobs.
+
+### Fixed
+- Directly list endpoints, links, external projects and automatic materialized-view projects, or check same-city support without an empty request. Read all project properties with just `--project`.
+- Reject ignored file, scope and pagination arguments. Clarify the lookup-only deployment requirement for storage estimates and retain explicit opt-in for new tasks.
+
 ## [0.11.0] — 2026-12-16
 
 ### Added

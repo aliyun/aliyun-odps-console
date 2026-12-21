@@ -322,6 +322,10 @@ def _request_parts(operation, data, region):
 
 
 def run_ops_write(backend, command, request):
+    if command == "storage.estimate":
+        from .operation_details import read_details
+
+        return read_details(OperationSources(backend), "storage_details_get", request, start_if_missing=True)
     operation = OPS_WRITES[command]
     error = next(_validators()[operation.contract].iter_errors(request), None)
     if error is not None:

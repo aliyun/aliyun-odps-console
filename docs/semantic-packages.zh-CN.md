@@ -28,7 +28,9 @@ maxc auth whoami --json
 
 在线检查的 data.ready 应为 true。Agent 调用云接口时需追加 Skill 规定的 `--user-agent`；完整规范见仓库 AGENTS.md。
 
-省略 `--namespace` 时，从已认证身份解析主账号 namespace。RAM 主体仅在服务端返回明确 AccountId 或可识别复合身份时自动解析；无法确定则停止，使用独立核实的主账号 ID 显式传入 `--namespace`。项目 tenant ID 不作为账号 ID。
+省略 `--namespace` 时，MaxC 优先使用 `whoami` 确认的主账号 ID。RAM 用户和角色的主体 ID（包括纯数字、`p4_数字` 和 `v4_数字`）只能标识调用者。不能把主体 ID 或 `tenant get --json` 返回的租户 ID 当作主账号。
+
+如果宿主通过环境变量提供完整的 STS 临时凭据，可以在同一进程环境中设置 `MAXCOMPUTE_ACCOUNT_ID`，值为已独立核实的主账号 UID。语义包命令在 RAM 主体缺少主账号信息时用它选择 namespace。该值不授予权限，与已确认的主账号或显式 `--namespace` 冲突时命令会停止。没有该变量且无法自动识别时，可以用 `--namespace` 指定已核实的主账号 ID。
 
 ## 从 dbt 生成提案
 

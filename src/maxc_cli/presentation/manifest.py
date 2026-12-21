@@ -12,6 +12,7 @@ from ..commands.policy import _AUTO_LOGIN_EXEMPT_COMMANDS
 from ..commands.quota import _DETAIL_READS
 from ..commands.registry import _is_sensitive_arg_flag
 from ..commands.resource import _NATIVE_CREATE_TARGETS
+from ..commands.write_options import api_selectors
 from ..contracts.native_operations import PROJECT_OPERATIONS, SECURITY_OPERATIONS
 from ..contracts.resource_writes import OPS_WRITES, ops_write_schemas
 from ..presentation.results import _RECORD_FORMAT_COMMANDS
@@ -244,8 +245,10 @@ def _manifest_effects(command: str, declared_effects: list[dict[str, Any]] | Non
     if command in OPS_WRITES:
         target = _NATIVE_CREATE_TARGETS.get(command)
         native = target or command in PROJECT_OPERATIONS
-        typed_request = {"any": [_manifest_condition("request_json", present=True),
-                                 _manifest_condition("request_file", present=True)]}
+        selectors = ["request_json", "request_file"]
+        if native:
+            selectors.extend(api_selectors(command))
+        typed_request = {"any": [_manifest_condition(name, present=True) for name in selectors]}
         effects = [_manifest_effect("remote", "data_mutation", OPS_WRITES[command].action,
                                     when=typed_request if native else None,
                                     agent_allowed=False, confirmation="exact target and request")]
@@ -253,8 +256,7 @@ def _manifest_effects(command: str, declared_effects: list[dict[str, Any]] | Non
             effects.append(_manifest_effect(
                 "remote", "create" if target else "data_mutation",
                 f"odps_{target}" if target else "odps_project_metadata",
-                when={"all": [_manifest_condition("request_json", present=False),
-                              _manifest_condition("request_file", present=False)]},
+                when={"all": [_manifest_condition(name, present=False) for name in selectors]},
                 agent_allowed=False, confirmation="exact target and arguments",
             ))
         return effects
@@ -322,7 +324,7 @@ def _manifest_effects(command: str, declared_effects: list[dict[str, Any]] | Non
     }
     if command in source_reads:
         effects = [
-            _manifest_effect("remote", "read", source_reads[command]),
+            *(declared_effects or [_manifest_effect("remote", "read", source_reads[command])]),
             _manifest_effect("local", "read", "bounded_json_request", when=_manifest_condition("file", present=True)),
         ]
         return _with_manifest_audit_effect(command, effects)
@@ -339,7 +341,7 @@ def _manifest_effects(command: str, declared_effects: list[dict[str, Any]] | Non
                 confirmation="--yes with the exact selected DataScan action or suggestion revisions",
             ))
         if operation in {"create", "diff", "apply"}:
-            effects.append(_manifest_effect("local", "read", "semantic_json_file"))
+            effects.append(_manifest_effect("local", "read", "semantic_json_file", when=_manifest_condition("file", present=True)))
         if operation in {"export"}:
             effects.append(_manifest_effect("local", "create", "semantic_json_file", when=_manifest_condition("overwrite", equals=False)))
             effects.append(_manifest_effect("local", "replace", "semantic_json_file", when=_manifest_condition("overwrite", equals=True), confirmation="--overwrite"))
@@ -1268,9 +1270,11 @@ def _manifest_argument(action_obj: argparse.Action) -> dict[str, Any]:
         "flags": list(action_obj.option_strings),
         "required": required,
         "takes_value": nargs != 0,
-        "multiple": nargs in {"*", "+"} or isinstance(nargs, int) and nargs > 1,
+        "multiple": isinstance(action_obj, argparse._AppendAction) or nargs in {"*", "+"} or isinstance(nargs, int) and nargs > 1,
         "help": "" if action_obj.help is argparse.SUPPRESS else action_obj.help or "",
     }
+    if getattr(action_obj, "business_required", False):
+        payload["required_for_business_input"] = True
     if action_obj.help is argparse.SUPPRESS:
         if action_obj.dest in {"login_continuation", "oauth_continuation"}:
             payload.update(

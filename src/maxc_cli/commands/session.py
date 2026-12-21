@@ -21,6 +21,7 @@ def register(subparsers):
     )
 
     session_set = _make_parser(session_subparsers, "set", "session.set", help="Set current project and/or schema for this session")
+    session_set.description = "Set at least one of --project and --schema."
     session_set.add_argument("--project", help="Project name")
     session_set.add_argument("--schema", help="Schema name")
     session_set.add_argument("--json", action="store_true", help="Output as JSON envelope")

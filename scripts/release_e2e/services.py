@@ -283,7 +283,10 @@ def fixtures(root, upstream):
             elif path.startswith(SEMANTIC_COLLECTION):
                 catalog.handle(self, path, params, body)
             elif self.command == "POST" and path.endswith("/authorization"):
-                identity = {"DisplayName": "fixture@example.invalid", "ID": "123456", "AccountId": "123456"}
+                if self.headers.get("authorization-sts-token") == "fixture-ram":
+                    identity = {"DisplayName": "RAM$fixture:member", "ID": "p4_987"}
+                else:
+                    identity = {"DisplayName": "fixture@example.invalid", "ID": "123456", "AccountId": "123456"}
                 self.xml(f"<Authorization><Result>{escape(json.dumps(identity))}</Result></Authorization>")
             elif self.command == "POST" and path.endswith("/auth/"):
                 self.xml("<Authorization><Result>ALLOW</Result></Authorization>")

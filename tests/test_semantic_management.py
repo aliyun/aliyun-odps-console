@@ -147,7 +147,9 @@ def test_overview_and_section_metadata_preserve_exact_versions_without_draft_con
     assert "content" not in result
 
 
-def test_bounded_context_supplies_a_version_bound_cli_continuation(package):
+@pytest.mark.parametrize("entry", ["maxc", "aliyun maxc"])
+def test_bounded_context_supplies_a_version_bound_cli_continuation(package, monkeypatch, entry):
+    monkeypatch.setenv("MAXC_CLI_NAME", entry)
     backend, manager, _ = package
     glossary = [{"term": "sales", "definition": "x" * 4000}]
     backend.spec["published"] = {
@@ -159,12 +161,13 @@ def test_bounded_context_supplies_a_version_bound_cli_continuation(package):
     bounded = manager.execute("search-context", name="sales", max_tokens=500)["publishedContexts"][0]
     assert bounded["complete"] is False
     continuation = bounded["readNext"]
-    parsed = build_parser().parse_args(continuation["argv"][1:])
+    assert continuation["argv"][:len(entry.split())] == entry.split()
+    parsed = build_parser().parse_args(continuation["argv"][len(entry.split()):])
     assert (parsed.namespace, parsed.name, parsed.expected_spec_id, parsed.revision) == (
         "123456", "sales", "spec_1", "published_1",
     )
     assert parsed.sections == "glossary"
-    assert json.loads(parsed.section_hashes) == {"glossary": bounded["sectionHashes"]["glossary"]}
+    assert parsed.section_hashes == ["glossary=" + bounded["sectionHashes"]["glossary"]]
     resumed = manager.execute("search-context", name=parsed.name, revision=parsed.revision,
                               expected_spec_id=parsed.expected_spec_id, sections=parsed.sections,
                               section_hashes=parsed.section_hashes, max_packages=parsed.max_packages,
@@ -569,3 +572,38 @@ def test_create_readback_and_uncertain_create(package, tmp_path):
     with pytest.raises(SemanticError, match="Create was accepted") as exc:
         manager.execute("create", name="sales", file=str(path), yes=True)
     assert exc.value.error_code == "SEMANTIC_WRITE_UNCERTAIN"
+
+
+@pytest.mark.parametrize("provider,source", [("sts_token", "config_file"), ("access_key", "environment"),
+                                              ("external", "environment")])
+def test_unrelated_profile_ignores_environment_account(monkeypatch, provider, source):
+    monkeypatch.setenv("MAXCOMPUTE_ACCOUNT_ID", "456")
+    backend = Catalog()
+    backend.resolved_auth = SimpleNamespace(auth_type=provider, setting_sources={
+        "access_id": source, "secret_access_key": source, "security_token": source,
+    })
+    backend.semantic_namespace = lambda: "123"
+    assert SemanticManager(backend, None).namespace == "123"
+
+
+def test_environment_sts_semantic_scope(monkeypatch):
+    backend = Catalog()
+    backend.resolved_auth = SimpleNamespace(auth_type="sts_token", setting_sources={
+        "access_id": "environment", "secret_access_key": "environment", "security_token": "environment",
+    })
+    identity = {"principal_id": "p4_987", "principal_type": "RAM_USER", "semantic_namespace": None}
+    backend.whoami_info = lambda: (identity, [])
+    monkeypatch.setenv("MAXCOMPUTE_ACCOUNT_ID", "123")
+    assert SemanticManager(backend, None).namespace == "123"
+    assert SemanticManager(backend, "123").namespace == "123"
+    with pytest.raises(ValidationError):
+        SemanticManager(backend, "456")
+    for invalid in ("987", "p4_987", "123:456", "1" * 33):
+        monkeypatch.setenv("MAXCOMPUTE_ACCOUNT_ID", invalid)
+        with pytest.raises(ValidationError):
+            SemanticManager(backend, None)
+    monkeypatch.setenv("MAXCOMPUTE_ACCOUNT_ID", "123")
+    identity["semantic_namespace"] = "456"
+    with pytest.raises(ValidationError):
+        SemanticManager(backend, None)
+    assert backend.calls == []

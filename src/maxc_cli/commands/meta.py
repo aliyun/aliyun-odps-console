@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from typing import TYPE_CHECKING, Any, TextIO
 
@@ -16,14 +15,48 @@ from ..commands.resource import (
     _structured_request,
 )
 from ..contracts.native_operations import PROJECT_OPERATIONS
-from ..exceptions import ErrorPayload, ValidationError
+from ..exceptions import ValidationError
 from ..models import Envelope
 from ..presentation.results import _emit_envelope, _is_json_mode
 from ..workflows.tenant_settings import EXPOSURE_ACKNOWLEDGEMENTS, TENANT_SETTING_KEYS
 from .contracts import CommandContract, _manifest_effect
+from .semantic_options import add_annotation_options, annotation_fields
+from .vector_options import add_vector_options, vector_request
 
 if TYPE_CHECKING:
     from ..app import MaxCApp
+
+
+def _batch_tables(parser, sections):
+    parser.add_argument("--table", dest="batch_tables", action="append",
+                        help="Batch only. Repeat up to 16 short table names with --project and optional --schema")
+    parser.add_argument("--section", dest="batch_sections", action="append", choices=sections,
+                        help="Section to include with --table (default all applicable sections)")
+    action = "describe" if "structure" in sections else "freshness"
+    command = "maxc catalog table " + action
+    parser.epilog = (
+        "Examples\n  " + command + " orders --project my_proj\n"
+        "  " + command + " --project my_proj --table orders --table users --section " + sections[0]
+        + "\n\n" + parser.epilog
+    )
+
+
+def _table_request(args):
+    tables = getattr(args, "batch_tables", None)
+    if not tables:
+        if getattr(args, "batch_sections", None):
+            raise ValidationError("Use --section with --table.")
+        return _structured_request(args)
+    if (not args.project or args.table_name or args.file or args.stdin or
+            getattr(args, "full", False) or getattr(args, "metadata_only", False)):
+        raise ValidationError("Batch reads require --project and --table, without single-table options or file input.")
+    scope = {"kind": "table", "project": args.project}
+    if args.schema:
+        scope["schema"] = args.schema
+    request = {"targets": [dict(scope, name=name) for name in tables]}
+    if args.batch_sections:
+        request["sections"] = args.batch_sections
+    return request
 
 
 def register(subparsers):
@@ -53,6 +86,7 @@ def register(subparsers):
         "targets": [{"kind": "table", "project": "my_proj", "schema": "default", "name": "orders"}],
         "sections": ["structure"],
     }, guidance="Batch requests use 1 to 16 targets of the same kind; do not combine them with table or scope flags.")
+    _batch_tables(meta_describe, ("structure", "properties", "definition"))
     meta_describe.add_argument("--schema", help="Schema name (overrides session default)")
     meta_describe.add_argument("--project", help="Target MaxCompute project")
     meta_describe.add_argument("--json", action="store_true", help="Output as JSON envelope")
@@ -133,6 +167,7 @@ def register(subparsers):
         "targets": [{"kind": "table", "project": "my_proj", "schema": "default", "name": "orders"}],
         "sections": ["freshness"],
     }, guidance="Batch requests use 1 to 16 table targets; do not combine them with table or scope flags.")
+    _batch_tables(meta_freshness, ("freshness", "latest_partition"))
     meta_freshness.add_argument("--schema", help="Schema name (overrides session default)")
     meta_freshness.add_argument("--project", help="Target MaxCompute project")
     meta_freshness.add_argument("--json", action="store_true", help="Output as JSON envelope")
@@ -198,9 +233,7 @@ def register(subparsers):
     semantic_set.add_argument("--desc", "--description", dest="semantic_desc", help="Table description")
     semantic_set.add_argument("--use-cases", nargs="*", help="Use cases (space-separated)")
     semantic_set.add_argument("--sample-questions", nargs="*", help="Sample questions (space-separated)")
-    semantic_set.add_argument("--column-semantics", type=str, help="Column semantics as JSON string")
-    semantic_set.add_argument("--relations", type=str, help="Relations as JSON string")
-    semantic_set.add_argument("--stats", type=str, help="Stats as JSON string")
+    add_annotation_options(semantic_set)
     semantic_set.add_argument("--json", action="store_true", help="Output as JSON envelope")
     semantic_set.set_defaults(handler=_handle_meta_semantic_set)
 
@@ -300,7 +333,7 @@ def register(subparsers):
                      "Read tenant bindings for an exact object or project")
     vector_index_plan = _make_parser(meta_subparsers, "vector-index-plan", "meta.vector-index-plan",
                                     help="Calculate an offline HGraph recommendation and SQL drafts")
-    _add_metadata_batch_args(vector_index_plan)
+    add_vector_options(vector_index_plan)
     vector_index_plan.set_defaults(handler=_handle_vector_index_plan)
     vector_index_plan.add_argument("--json", action="store_true", help="Emit the v2 JSON envelope")
 
@@ -323,7 +356,9 @@ def _add_tenant_settings_commands(parent):
     ))
     set_command = _make_parser(actions, "set", "meta.tenant.settings.set",
                                help="Set a tenant setting and read the effective value back",
-                               epilog="Enabling sql-ai-tuning also enables the SQL AI Tuning daily report.")
+                               epilog="Enabling sql-ai-tuning also enables the SQL AI Tuning daily report. "
+                                      "Risk acknowledgements are additional to --allow-write.\n"
+                                      "Example after approval\n  maxc tenant settings set openStorage --enabled true --allow-write")
     set_command.add_argument("key", choices=TENANT_SETTING_KEYS, help=keys_help)
     set_command.add_argument("--enabled", required=True, choices=("true", "false"),
                              help="Desired boolean state: true or false")
@@ -339,8 +374,8 @@ def _add_tenant_settings_commands(parent):
 
 
 def _handle_tenant_settings(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> None:
-    if args.key and (getattr(args, "stdin", False) or getattr(args, "file", None)):
-        raise ValidationError("Select a key or the raw tenant-settings view.")
+    if getattr(args, "stdin", False) or getattr(args, "file", None):
+        raise ValidationError("Use --view raw with --file or --stdin and omit the setting key.")
     value = getattr(args, "enabled", None)
     ack = EXPOSURE_ACKNOWLEDGEMENTS.get(args.key)
     envelope = app.tenant_settings(args.key, None if value is None else value == "true",
@@ -352,7 +387,8 @@ def _handle_vector_index_plan(app: MaxCApp, args: argparse.Namespace, stdout: Te
     from ..workflows.vector_recommendation import RecommendationError, recommend
 
     try:
-        result = recommend(_structured_request(args, required=True))
+        request = vector_request(args)
+        result = recommend(request if request is not None else _structured_request(args, required=True))
     except (RecommendationError, OverflowError) as exc:
         raise ValidationError(f"Invalid HGraph inputs: {exc}") from exc
     _emit_envelope(Envelope(command="meta.vector-index-plan", status="success", data=result),
@@ -385,14 +421,14 @@ def _handle_meta_describe_function(app: MaxCApp, args: argparse.Namespace, stdou
 
 
 def _handle_meta_describe(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> None:
-    request = _structured_request(args)
+    request = _table_request(args)
     if request is not None:
-        if args.table_name or args.project or args.schema or args.full or args.metadata_only:
+        if not args.batch_tables and (args.table_name or args.project or args.schema or args.full or args.metadata_only):
             raise ValidationError("Use the scope and sections from the batch request only.")
         _emit_envelope(app.meta_describe_batch(request), args=args, stdout=stdout, default_format="json")
         return
     if not args.table_name:
-        raise ValidationError("Supply a table name or a JSON metadata batch.")
+        raise ValidationError("Supply a table name or repeat --table with --project for a batch.")
     # When --json is used, always return full schema (agents need all columns)
     full = args.full or _is_json_mode(args)
     envelope = app.meta_describe(
@@ -456,14 +492,14 @@ def _handle_dataworks_table(app: MaxCApp, args: argparse.Namespace, stdout: Text
 
 
 def _handle_meta_freshness(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> None:
-    request = _structured_request(args)
+    request = _table_request(args)
     if request is not None:
-        if args.table_name or args.project or args.schema:
+        if not args.batch_tables and (args.table_name or args.project or args.schema):
             raise ValidationError("Use the scope from the batch request only.")
         _emit_envelope(app.meta_freshness_batch(request), args=args, stdout=stdout, default_format="json")
         return
     if not args.table_name:
-        raise ValidationError("Supply a table name or a JSON freshness batch.")
+        raise ValidationError("Supply a table name or repeat --table with --project for a batch.")
     envelope = app.meta_freshness(
         args.table_name,
         project=args.project,
@@ -485,6 +521,11 @@ def _handle_meta_partitions(app: MaxCApp, args: argparse.Namespace, stdout: Text
 
 
 def _handle_meta_list_projects(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> None:
+    from .detail_options import reject_unused
+
+    reject_unused(args)
+    if getattr(args, "file", None) or getattr(args, "stdin", False):
+        raise ValidationError("Use --view inventory with --file or --stdin, or omit the file and use --prefix.")
     envelope = app.meta_list_projects(prefix=args.prefix, limit=args.limit, cursor=args.cursor)
     _emit_envelope(envelope, args=args, stdout=stdout, default_format="table")
 
@@ -497,67 +538,6 @@ def _handle_meta_list_schemas(app: MaxCApp, args: argparse.Namespace, stdout: Te
 def _handle_meta_semantic_set(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> None:
     """Handle semantic set command."""
 
-    # Parse JSON arguments if provided
-    column_semantics = None
-    if args.column_semantics:
-        try:
-            column_semantics = json.loads(args.column_semantics)
-        except json.JSONDecodeError as e:
-            envelope = Envelope(
-                command="meta.semantic.set",
-                status="failure",
-                data=None,
-                metadata={},
-                error=ErrorPayload(
-                    code="INVALID_JSON",
-                    message=f"Invalid JSON for --column-semantics: {e}",
-                    recoverable=True,
-                    suggestion="Provide valid JSON for the --column-semantics argument.",
-                ),
-            )
-            _emit_envelope(envelope, args=args, stdout=stdout, default_format="json")
-            return
-
-    relations = None
-    if args.relations:
-        try:
-            relations = json.loads(args.relations)
-        except json.JSONDecodeError as e:
-            envelope = Envelope(
-                command="meta.semantic.set",
-                status="failure",
-                data=None,
-                metadata={},
-                error=ErrorPayload(
-                    code="INVALID_JSON",
-                    message=f"Invalid JSON for --relations: {e}",
-                    recoverable=True,
-                    suggestion="Provide valid JSON for the --relations argument.",
-                ),
-            )
-            _emit_envelope(envelope, args=args, stdout=stdout, default_format="json")
-            return
-
-    stats = None
-    if args.stats:
-        try:
-            stats = json.loads(args.stats)
-        except json.JSONDecodeError as e:
-            envelope = Envelope(
-                command="meta.semantic.set",
-                status="failure",
-                data=None,
-                metadata={},
-                error=ErrorPayload(
-                    code="INVALID_JSON",
-                    message=f"Invalid JSON for --stats: {e}",
-                    recoverable=True,
-                    suggestion="Provide valid JSON for the --stats argument.",
-                ),
-            )
-            _emit_envelope(envelope, args=args, stdout=stdout, default_format="json")
-            return
-
     envelope = app.semantic_set(
         table_name=args.table_name,
         project=args.project,
@@ -565,9 +545,7 @@ def _handle_meta_semantic_set(app: MaxCApp, args: argparse.Namespace, stdout: Te
         semantic_desc=args.semantic_desc,
         use_cases=args.use_cases,
         sample_questions=args.sample_questions,
-        column_semantics=column_semantics,
-        relations=relations,
-        stats=stats,
+        **annotation_fields(args),
     )
     _emit_envelope(envelope, args=args, stdout=stdout, default_format="json")
 
@@ -592,7 +570,7 @@ def _handle_meta_semantic_clear(app: MaxCApp, args: argparse.Namespace, stdout: 
     if bool(args.table_name) == bool(args.all_semantics):
         raise ValidationError(
             "Provide exactly one table name or --all.",
-            suggestion="Use `semantic annotation clear <table>`, or `semantic annotation clear --all --force`.",
+            suggestion="Use `semantic annotation clear <table> --allow-write` or `semantic annotation clear --all --force --allow-write`.",
         )
     if args.all_semantics and not args.force:
         raise ValidationError(
@@ -702,6 +680,7 @@ def _add_project_commands(project):
         _, summary = PROJECT_OPERATIONS[command]
         leaf = _make_parser(project, command.rsplit(".", 1)[1], command, help=summary)
         leaf.add_argument("--project", required=True, help="Target MaxCompute project")
+        leaf.add_argument("--json", action="store_true", help="Output as JSON envelope")
         if command == "meta.project.enable-schema":
             leaf.add_argument("--confirm-project", required=True,
                               help="Repeat the exact project name to confirm the model upgrade")

@@ -72,21 +72,62 @@ class AliyunStyleFormatter(argparse.HelpFormatter):
             a.option_strings and a.help is not argparse.SUPPRESS
             for a in actions
         )
-        positional_parts = [
-            a.metavar or a.dest
-            for a in actions
-            if not a.option_strings
-            and not isinstance(a, argparse._SubParsersAction)
-            and a.help is not argparse.SUPPRESS
-        ]
         parts = [self._prog]
         if has_subparsers:
             parts.append("<command>")
-        parts.extend(positional_parts)
+        for action in actions:
+            if action.help is argparse.SUPPRESS or isinstance(action, argparse._SubParsersAction):
+                continue
+            if action.option_strings:
+                if action.required or getattr(action, "business_required", False):
+                    parts.append(self._option(action))
+                continue
+            name = action.metavar or action.dest
+            if action.nargs in {"?", "*"} and not name.startswith("["):
+                name = f"[{name}]" if action.nargs == "?" else f"[{name} ...]"
+            if action.nargs == "+":
+                name += " ..."
+            parts.append(name)
+        for group in groups:
+            if group.required:
+                options = [self._option(a) for a in group._group_actions if a.help is not argparse.SUPPRESS]
+                if options:
+                    parts.append("(" + " | ".join(options) + ")")
         if has_flags:
             parts.append("[--flags ...]")
         line = " ".join(parts)
         return f"{prefix}{line}\n\n"
+
+    def _option(self, action):
+        flag = action.option_strings[0] if action.option_strings else action.dest
+        if action.nargs == 0:
+            return flag
+        name = action.metavar or flag.lstrip("-").replace("-", "_").upper()
+        return f"{flag} {self._format_args_without_choices(action, name)}"
+
+    @staticmethod
+    def _format_args_without_choices(action, name):
+        if isinstance(name, tuple):
+            return " ".join(name)
+        if action.nargs == "?":
+            return f"[{name}]"
+        if action.nargs in {"+", "*"}:
+            return f"{name} ..."
+        return str(name)
+
+    def _get_help_string(self, action):
+        text = super()._get_help_string(action)
+        if action.choices and not isinstance(action, argparse._SubParsersAction):
+            values = [str(choice) for choice in action.choices]
+            if not all(re.search(r"(?<![\w-])" + re.escape(value) + r"(?![\w-])", text) for value in values):
+                text = text.rstrip(".") + ". Choices: " + ", ".join(values) + "."
+        if isinstance(action, argparse._AppendAction) and "repeat" not in text.lower():
+            text += " Repeatable."
+        if (action.option_strings and action.nargs != 0 and action.default is not argparse.SUPPRESS
+                and type(action.default) in (str, int, float) and action.default != ""
+                and "default" not in text.lower()):
+            text += f" Default: {action.default}."
+        return text
 
     def _format_action_invocation(self, action):
         if not action.option_strings:
@@ -96,7 +137,8 @@ class AliyunStyleFormatter(argparse.HelpFormatter):
             return super()._format_action_invocation(action)
         # Long option first, short after, comma with no space
         opts = sorted(action.option_strings, key=lambda s: (not s.startswith('--'), s))
-        return ','.join(opts)
+        value = self._option(action).removeprefix(action.option_strings[0])
+        return ",".join(opts) + value
 
     def _format_action(self, action):
         if isinstance(action, argparse._SubParsersAction):

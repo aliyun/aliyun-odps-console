@@ -51,6 +51,8 @@ def semantic_account_identity(result):
     raw = result if isinstance(result, dict) else {}
 
     def numeric(value):
+        if type(value) is int and 0 < value < 10**32:
+            return str(value)
         return value if isinstance(value, str) and re.fullmatch(r"[0-9]{1,32}", value) else None
 
     raw_id = raw.get("ID")
@@ -63,7 +65,8 @@ def semantic_account_identity(result):
         if isinstance(raw_id, str)
         else None
     )
-    principal = raw_id if composite else numeric(raw_id)
+    ram_id = is_ram and isinstance(raw_id, str) and re.fullmatch(r"[pv]4_[0-9]{1,32}", raw_id)
+    principal = raw_id if composite or ram_id else numeric(raw_id)
     kind = (
         "MAIN_ACCOUNT"
         if is_main

@@ -35,9 +35,16 @@ def register_analysis(children):
         leaf.add_argument("--summary", action="store_true", help="Return hourly demand peaks instead of minute series")
         leaf.add_argument("--wait", type=int, default=25, help="Seconds to poll before returning an analysisRef")
         if mode == "resume":
+            leaf.description = ("Use the analysisRef from the original call. This reads progress by default. "
+                                "Only add --allow-write if authorized to start any remaining tasks.")
             leaf.add_argument("analysis_ref", help="Receipt returned by the original MaxC analysis")
             contract = CommandContract(effects=_resume_effects)
         else:
+            leaf.description = (
+                "Choose --quota alone or --projects with " + ("a required" if mode == "assess" else "an optional")
+                + " --target-quota. By default, dates span the 30 days ending yesterday. "
+                "Dates must be at most 31 days apart. Starting an analysis requires --allow-write."
+            )
             scope = leaf.add_mutually_exclusive_group(required=True)
             scope.add_argument("--quota", help="Exact compute Quota nickname")
             scope.add_argument("--projects", help="Comma-separated projects to move to prepaid compute")

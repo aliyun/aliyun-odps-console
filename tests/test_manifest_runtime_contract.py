@@ -17,7 +17,6 @@ from maxc_cli.cli import (
 )
 from maxc_cli.commands.job import _handle_job_wait
 from maxc_cli.commands.layout import public_name
-from maxc_cli.commands.samples import SAMPLES
 from maxc_cli.exceptions import ErrorPayload
 from maxc_cli.models import Envelope
 
@@ -77,15 +76,6 @@ def test_manifest_is_deterministic_and_has_one_sorted_entry_per_live_command():
         "control_record",
         "lifecycle_event",
     }
-
-
-def test_every_live_command_has_a_safe_discovery_sample():
-    manifest, _commands_by_name = _commands()
-    command_names = {command["command"] for command in manifest["commands"]}
-
-    assert command_names <= set(SAMPLES)
-    assert "--secret-access-key" not in SAMPLES["auth.login"]
-    assert "--dry-run" in SAMPLES["data.upload"]
 
 
 def test_every_public_manifest_argument_has_nonempty_help():

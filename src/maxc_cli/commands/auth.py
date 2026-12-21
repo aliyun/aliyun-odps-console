@@ -49,7 +49,9 @@ def register(subparsers):
         default=None,
         help="Catalog endpoint URL for the bootstrap ODPS (override for non-China regions)",
     )
-    auth_login.add_argument("--from-env", action="store_true", help="Import credentials from environment variables")
+    auth_login.add_argument("--from-env", action="store_true", help="Use ALIBABA_CLOUD_ACCESS_KEY_ID and ALIBABA_CLOUD_ACCESS_KEY_SECRET, "
+                               "plus ALIBABA_CLOUD_SECURITY_TOKEN for STS. Choose one of --from-env, --oauth, "
+                               "--reuse-auth or explicit credentials. --site-type and --no-browser require --oauth")
     auth_login.add_argument(
         "--oauth",
         action="store_true",
@@ -112,7 +114,8 @@ def register(subparsers):
         "auth.login-external",
         help="Authenticate to MaxCompute with an external credential helper",
     )
-    auth_login_external.add_argument("--process-command", required=True, help="Shell command that outputs credential JSON to stdout")
+    auth_login_external.add_argument("--process-command", required=True, help="Executable and arguments, without shell expansion or pipes. Its stdout must be one "
+                                      "JSON object containing AccessKeyId, AccessKeySecret and optionally SecurityToken")
     auth_login_external.add_argument("--process-timeout", type=bounded_int(1, 600), default=60, help="Timeout in seconds for the external command (default: 60, max: 600)")
     auth_login_external.add_argument("--project", help="Target MaxCompute project")
     auth_login_external.add_argument("--endpoint", help="MaxCompute endpoint URL")
@@ -155,9 +158,10 @@ def register(subparsers):
         help="Check effective permissions on an ODPS object",
         description=(
             "Use the ODPS permission check for the current user. "
-            "Use auth check-table-acl for the control-plane SELECT or DESCRIBE check.\n"
+            "Supply --object or --table and --operation. For a control-plane check, specify --source control-plane, --project, a table and Select or Describe.\n"
             "\n"
             "Examples:\n"
+            "  maxc permission can-i --source control-plane --project my_proj --table orders --operation Select\n"
             "  maxc permission can-i --table default.orders --operation Select\n"
             "  maxc permission can-i --table sales.orders --operation Select --project my_proj\n"
             "  maxc permission can-i --object sales --type Schema --operation Describe --project my_proj\n"
@@ -176,7 +180,7 @@ def register(subparsers):
         choices=_CAN_I_OBJECT_TYPES,
         help=(
             "Object type (case-insensitive, default: Table). "
-            "Table | Project | Function | Resource | Instance."
+            "Table | Project | Schema | Function | Resource | Instance."
         ),
     )
     auth_can_i.add_argument(
@@ -207,7 +211,7 @@ def register(subparsers):
     _add_native_security(auth_subparsers, "auth")
     for name, operation, summary in (
         ("check-table-acl", "project_acl_get", "Check SELECT or DESCRIBE on an exact table for the current MaxCompute connection"),
-        ("user-permissions", "project_user_permissions_get", "Read the exact project user permission document"),
+        ("user-permissions", "project_user_permissions_get", "Read permissions for one exact project user or a batch of up to 100 pairs"),
         ("table-grants", "table_grants_get", "Read the source grants document for an exact table"),
         ("project-audit", "project_audit_read", "Read project audit inventories and optional bounded ActionTrail evidence"),
         ("role-policy", "project_role_policy_get", "Read the policy of an exact project role"),

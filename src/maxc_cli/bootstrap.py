@@ -3,7 +3,6 @@
 import re
 import sys
 import warnings
-from itertools import islice
 from typing import TYPE_CHECKING, Any
 
 from .auth.providers import resolve_auth_connection
@@ -18,6 +17,7 @@ from .backends.fe.query import _write_operation
 from .backends.fe.request import _request_options
 from .backends.fe.security import execute_security_operation
 from .backends.tunnel.data import DataMixin
+from .backends.tunnel.instance import read_instance_page
 from .config import MaxCConfig
 from .contracts.values import _dt_to_iso, record_to_dict
 from .exceptions import FeatureUnavailableError, MaxCError, ValidationError
@@ -275,56 +275,20 @@ class OdpsBackend(
                 with reader_options, warnings.catch_warnings(record=True) as captured:
                     warnings.simplefilter("always")
                     try:
-                        with instance.open_reader() as reader:
-                            # Materialize records first. When pyodps falls back from
-                            # the instance tunnel to CsvRecordReader (e.g. on tunnel
-                            # timeout), the column metadata is parsed lazily from the
-                            # CSV header during the first __next__ call — so we can
-                            # only inspect it after iteration begins.
-                            iterator = iter(reader)
-                            skipped = sum(1 for _ in islice(iterator, offset))
-                            records = list(islice(iterator, max_rows))
-                            count = getattr(reader, "count", None)
-                            # CSV fallback readers expose no count. Count the
-                            # remaining accessible records without retaining
-                            # them so a page is not mistaken for the full result.
-                            if count is not None and int(count) < 0:
-                                stream_has_more = next(iterator, None) is not None
-                                accessible_count = -1 if stream_has_more else skipped + len(records)
-                            else:
-                                accessible_count = (
-                                    skipped + len(records) + sum(1 for _ in iterator)
-                                    if count is None else int(count)
-                                )
-
-                            reader_schema = getattr(reader, "schema", None)
-                            if reader_schema is not None and hasattr(reader_schema, "columns"):
-                                columns = list(reader_schema.columns)
-                            else:
-                                # Fallback path: CsvRecordReader exposes header columns
-                                # via `_csv_columns` after iteration starts.
-                                columns = list(getattr(reader, "_csv_columns", None) or [])
-
-                            if not columns:
-                                # Truly schema-less query-like result.
-                                schema = []
-                                rows = []
-                                total_rows = 0
-                            else:
-                                schema = [
-                                    {
-                                        "name": column.name,
-                                        "type": str(column.type),
-                                        "comment": "",
-                                    }
-                                    for column in columns
-                                ]
-                                column_names = [column["name"] for column in schema]
-                                rows = [
-                                    record_to_dict(column_names, record.values)
-                                    for record in records
-                                ]
-                                total_rows = accessible_count
+                        page = read_instance_page(instance, offset, max_rows)
+                        if page.warning:
+                            fallback_warnings.append(page.warning)
+                        stream_has_more = page.has_more
+                        schema = [
+                            {"name": col.name, "type": str(col.type), "comment": ""}
+                            for col in page.columns
+                        ]
+                        column_names = [column["name"] for column in schema]
+                        rows = [
+                            record_to_dict(column_names, record.values)
+                            for record in page.records
+                        ] if schema else []
+                        total_rows = page.total if schema else 0
                     except Exception as reader_exc:
                         if isinstance(reader_exc, (RequestException, HTTPError, OSError, ODPSError)):
                             raise

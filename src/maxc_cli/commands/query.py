@@ -99,6 +99,25 @@ def register(subparsers):
     query_parser.set_defaults(handler=_handle_query)
 
 
+def scoped_sql(sql: str, schema: str | None) -> str:
+    """Apply the same schema and SET conflict checks to run, submit and analysis."""
+    if schema is not None:
+        import re
+
+        from ..sql.settings import SettingParser
+
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,254}", schema):
+            raise ValidationError("--schema requires an exact schema identifier.")
+        parsed = SettingParser.parse(sql)
+        scoped_settings = {"odps.namespace.schema": "true", "odps.default.schema": schema}
+        observed = {key.lower(): value for key, value in parsed.settings.items()}
+        if any(key in observed and observed[key] != value for key, value in scoped_settings.items()):
+            raise ValidationError("The SQL SET scope conflicts with --schema.")
+        missing = (f"SET {key}={value}; " for key, value in scoped_settings.items() if key not in observed)
+        sql = "".join(missing) + sql
+    return sql
+
+
 def _handle_query(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> None:
     from ..runtime.managed_shell import require_native_sql
 
@@ -112,20 +131,7 @@ def _handle_query(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> Non
         use_stdin=args.stdin,
         stdin_text=sys.stdin.read() if args.stdin else None,
     )
-    if args.schema is not None:
-        import re
-
-        from ..sql.settings import SettingParser
-
-        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,254}", args.schema):
-            raise ValidationError("--schema requires an exact schema identifier.")
-        parsed = SettingParser.parse(sql)
-        scoped_settings = {"odps.namespace.schema": "true", "odps.default.schema": args.schema}
-        observed = {key.lower(): value for key, value in parsed.settings.items()}
-        if any(key in observed and observed[key] != value for key, value in scoped_settings.items()):
-            raise ValidationError("The SQL SET scope conflicts with --schema.")
-        missing = (f"SET {key}={value}; " for key, value in scoped_settings.items() if key not in observed)
-        sql = "".join(missing) + sql
+    sql = scoped_sql(sql, args.schema)
     output_path: Path | None = None
     if mode == "cost":
         _validate_query_analysis_args(args, mode)
