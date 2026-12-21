@@ -148,8 +148,10 @@ _FIELDS = {
         Field("acknowledge-wide-public-cidr-risk", "Accept risk for a public /16 or wider", switch=True),
     ),
     "meta.project.set-outbound-address": (
-        _PROJECT, Field("old-address", "Current outbound address", "old_address_list", required=True, repeat=True),
-        Field("new-address", "Desired outbound address", "new_address_list", required=True, repeat=True),
+        _PROJECT, Field("old-address", "Current outbound host:port", "old_address_list", repeat=True),
+        Field("from-empty", "Confirm there are currently no outbound addresses", switch=True),
+        Field("new-address", "Desired outbound host:port", "new_address_list", repeat=True),
+        Field("clear", "Remove all current outbound addresses", switch=True),
     ),
     "meta.project.set-trusted-projects": (
         _PROJECT, Field("add-project", "Project to trust", "add_project_names", repeat=True),
@@ -238,7 +240,7 @@ _EXAMPLES = {
     "meta.project.set-status": "--project my_proj --status available",
     "meta.project.update-security": "--project my_proj --using-acl true",
     "meta.project.set-ip-whitelist": "--project my_proj --ip 192.0.2.10 --vpc-ip 10.1.0.0/24",
-    "meta.project.set-outbound-address": "--project my_proj --old-address 192.0.2.10 --new-address 192.0.2.11",
+    "meta.project.set-outbound-address": "--project my_proj --from-empty --new-address www.aliyun.com:443",
     "meta.project.set-trusted-projects": "--project my_proj --add-project sales",
     "meta.project.update-tenant-role": "--project my_proj --role analysts --action enable",
     "auth.role.create": "analysts --project my_proj",
@@ -277,7 +279,9 @@ _NOTES = {
     "meta.project.update-properties": "Use --key with --value, or set one or more named settings such as --allow-full-scan false.",
     "meta.project.set-ip-whitelist": "Supply --ip or --vpc-ip. Each supplied list replaces its current entries (up to 256).\n"
                                      "Use unique addresses or aligned networks. A /0 network is prohibited.",
-    "meta.project.set-outbound-address": "Supply both complete address lists (up to 200 addresses each).",
+    "meta.project.set-outbound-address": "Check network project egress list first. Supply --old-address or --from-empty,\n"
+                                         "then --new-address or --clear. Repeat each address flag for the complete list (up to 200).\n"
+                                         "To remove the last address, use --old-address www.aliyun.com:443 --clear.",
     "meta.project.set-trusted-projects": "Add or remove at least one project. List each project once (up to 100 per list).",
     "meta.project.update-security": "Set at least one security option. Omitted options are unchanged.",
     "auth.role.create": _ROLE_HELP,
@@ -456,7 +460,14 @@ def request(command, data):
         changes.discard("acknowledge_wide_public_cidr_risk")
         if changes.isdisjoint(data):
             raise ValidationError("Supply a change. " + _NOTES[command])
-    if command in {"meta.project.create", "meta.project.update-properties"}:
+    if command == "meta.project.set-outbound-address":
+        for key, empty in (("old_address_list", "from_empty"), ("new_address_list", "clear")):
+            if (key in data) == bool(data.pop(empty, False)):
+                raise ValidationError(_NOTES[command])
+            data.setdefault(key, [])
+        if not data["old_address_list"] and not data["new_address_list"]:
+            raise ValidationError("Supply an address to add or remove.")
+    elif command in {"meta.project.create", "meta.project.update-properties"}:
         settings = {f.dest: data.pop(f.dest) for f in _SETTINGS if f.dest in data}
         if settings:
             data["properties" if command.endswith(".create") else "settings"] = settings

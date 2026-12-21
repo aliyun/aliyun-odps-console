@@ -201,3 +201,27 @@ def test_confirmation_is_not_derived_from_target(parser, command):
     request = dispatch(parser.parse_args(argv)).ops_write.call_args.args[1]
     with pytest.raises(ValidationError, match="exact original"):
         _require_exact_confirmation(request)
+
+
+@pytest.mark.parametrize(("options", "old", "new"), [
+    (["--from-empty", "--new-address", "example.com:443"], [], ["example.com:443"]),
+    (["--old-address", "example.com:443", "--clear"], ["example.com:443"], []),
+    (["--old-address", "a:443", "--old-address", "b:443", "--new-address", "c:443"],
+     ["a:443", "b:443"], ["c:443"]),
+])
+def test_outbound_lists_require_explicit_empty_sides(parser, options, old, new):
+    args = parser.parse_args(["network", "project", "egress", "update", "--project", "p", *options, "--allow-write"])
+    call = dispatch(args).ops_write.call_args.args
+    _, body = _request_parts(OPS_WRITES[call[0]], call[1], "cn-shanghai")
+    assert json.loads(body) == {"oldAddressList": old, "newAddressList": new}
+
+
+@pytest.mark.parametrize("options", [
+    ["--old-address", "example.com:443"], ["--new-address", "example.com:443"],
+    ["--from-empty", "--clear"], ["--from-empty", "--old-address", "a:443", "--new-address", "b:443"],
+    ["--old-address", "a:443", "--new-address", "b:443", "--clear"],
+])
+def test_outbound_rejects_implicit_or_conflicting_lists(parser, options):
+    args = parser.parse_args(["network", "project", "egress", "update", "--project", "p", *options, "--allow-write"])
+    with pytest.raises(ValidationError):
+        dispatch(args)
