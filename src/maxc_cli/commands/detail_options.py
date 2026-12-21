@@ -167,10 +167,11 @@ def reject_unused(args):
             if dest in allowed or dest == "detail_views" or value is None:
                 continue
             if dest.startswith(("op_", "detail_")) or (
-                dest in {"project", "name", "schema", "object_name", "key", "full", "metadata_only", "batch_tables", "batch_sections"} and value
+                dest in {"project", "name", "schema", "object_name", "key", "full", "metadata_only", "batch_tables", "batch_projects", "batch_sections"} and value
             ):
                 label = _flag(dest[7:]) if dest.startswith("detail_") else "--" + dest.removeprefix("op_").replace("_", "-")
-                label = {"key": "setting key", "batch_tables": "--table", "batch_sections": "--section"}.get(dest, label)
+                label = {"key": "setting key", "batch_tables": "--table", "batch_projects": "--target-project",
+                         "batch_sections": "--section"}.get(dest, label)
                 raise ValidationError(f"{label} is unavailable for this view. Check the selected view with -h.")
     else:
         for dest, value in vars(args).items():

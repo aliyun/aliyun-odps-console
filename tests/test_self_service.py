@@ -212,3 +212,30 @@ def test_batch_tables(parser, verb, section):
     }
     with pytest.raises(ValidationError):
         _table_request(parse(parser, command + " --stdin"))
+
+
+@pytest.mark.parametrize("verb,flags,kind,names,sections", [
+    ("describe", "--project p --table orders --table customers --section structure", "table", ["orders", "customers"], ["structure"]),
+    ("freshness", "--project p --table orders --section freshness", "table", ["orders"], ["freshness"]),
+    ("describe", "--target-project demo --target-project other", "project", ["demo", "other"], ["properties"]),
+])
+def test_batch_entrypoint(monkeypatch, tmp_path, verb, flags, kind, names, sections):
+    from maxc_cli import cli
+
+    app = Mock()
+    method = getattr(app, "meta_" + verb + "_batch")
+    method.return_value = Envelope(command="meta." + verb, status="success", data={"complete": True})
+    monkeypatch.setattr(cli, "MaxCApp", Mock(return_value=app))
+    monkeypatch.setattr(cli, "_auth_seems_configured", lambda *a, **kw: True)
+    result = cli.run(["catalog", "table", verb, *flags.split(), "--json"], cwd=tmp_path, stdout=io.StringIO())
+    assert result == 0
+    scope = {"project": "p"} if kind == "table" else {}
+    method.assert_called_once_with({"targets": [{"kind": kind, "name": n, **scope} for n in names], "sections": sections})
+
+
+@pytest.mark.parametrize("conflict", ["orders", "--table orders", "--schema s", "--project p", "--stdin",
+                                       "--file request.json", "--section structure", "--full", "--metadata-only"])
+def test_project_batch_does_not_ignore_other_targets(parser, conflict):
+    args = parse(parser, "catalog table describe --target-project p " + conflict)
+    with pytest.raises(ValidationError):
+        dispatch(args)

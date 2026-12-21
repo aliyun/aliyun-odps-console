@@ -118,6 +118,15 @@ def data_commands(cli):
     ):
         cli.call(command, *argv, keys=(key,))
 
+    for command, section in (("catalog.table.describe", "structure"), ("catalog.table.freshness", "freshness")):
+        batch = cli.call(command, "--project", PROJECT, "--table", "demo", "--table", "events",
+                         "--section", section, keys=("items", "complete"))
+        rows = batch.get("items") or []
+        cli.expect(command, batch.get("complete") is True
+                   and [row["target"]["name"] for row in rows] == ["demo", "events"]
+                   and all(section in row["sections"] and not row["errors"] for row in rows),
+                   "Batch flags must return the requested section for each table in order")
+
     cli.call("catalog.cache.build", keys=("cached_tables",))
     cli.call("catalog.cache.status", "--build-id", keys=("found",))
     cli.call("catalog.cache.status", keys=("table_count",))

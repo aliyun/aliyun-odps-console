@@ -595,8 +595,13 @@ def _run(
             else:
                 print(f"maxc: error: {message}", file=stderr)
             return 2
-    if command_name in {"meta.describe", "meta.freshness"} and not (args.table_name or args.file or args.stdin):
-        message = "the following arguments are required: table_name (or --file or --stdin)"
+    if command_name in {"meta.describe", "meta.freshness"} and not (
+        args.table_name or args.batch_tables or getattr(args, "batch_projects", None) or args.file or args.stdin
+    ):
+        choices = "table_name or --project PROJECT --table TABLE"
+        if command_name == "meta.describe":
+            choices += " or --target-project PROJECT"
+        message = f"the following arguments are required: {choices} (or --file or --stdin)"
         if preparse_format in {"json", "csv", "ndjson"}:
             _emit_argument_error(argv=argv_list, stderr_text=message, stdout=stdout, output_format=preparse_format)
         else:

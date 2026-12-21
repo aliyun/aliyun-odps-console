@@ -31,21 +31,32 @@ def _batch_tables(parser, sections):
     parser.add_argument("--table", dest="batch_tables", action="append",
                         help="Batch only. Repeat up to 16 short table names with --project and optional --schema")
     parser.add_argument("--section", dest="batch_sections", action="append", choices=sections,
-                        help="Section to include with --table (default all applicable sections)")
+                        help="Section to include in the batch (default all applicable sections)")
     action = "describe" if "structure" in sections else "freshness"
     command = "maxc catalog table " + action
+    projects = ""
+    if action == "describe":
+        parser.add_argument("--target-project", dest="batch_projects", action="append",
+                            help="Read properties of up to 16 exact projects. Use alone or with --section properties")
+        projects = "\n  " + command + " --target-project my_proj --target-project other_proj --section properties"
     parser.epilog = (
         "Examples\n  " + command + " orders --project my_proj\n"
-        "  " + command + " --project my_proj --table orders --table users --section " + sections[0]
+        "  " + command + " --project my_proj --table orders --table users --section " + sections[0] + projects
         + "\n\n" + parser.epilog
     )
 
 
 def _table_request(args):
     tables = getattr(args, "batch_tables", None)
+    projects = getattr(args, "batch_projects", None)
+    if projects:
+        if (tables or args.project or args.schema or args.table_name or args.file or args.stdin or args.full
+                or args.metadata_only or args.batch_sections not in (None, ["properties"])):
+            raise ValidationError("Use --target-project alone or with --section properties.")
+        return {"targets": [{"kind": "project", "name": name} for name in projects], "sections": ["properties"]}
     if not tables:
         if getattr(args, "batch_sections", None):
-            raise ValidationError("Use --section with --table.")
+            raise ValidationError("Use --section with a batch of explicit targets.")
         return _structured_request(args)
     if (not args.project or args.table_name or args.file or args.stdin or
             getattr(args, "full", False) or getattr(args, "metadata_only", False)):
@@ -85,7 +96,7 @@ def register(subparsers):
     _add_metadata_batch_args(meta_describe, example={
         "targets": [{"kind": "table", "project": "my_proj", "schema": "default", "name": "orders"}],
         "sections": ["structure"],
-    }, guidance="Batch requests use 1 to 16 targets of the same kind; do not combine them with table or scope flags.")
+    }, guidance="Legacy --stdin or --file takes 1 to 16 targets of the same kind. Omit all scope and batch flags.")
     _batch_tables(meta_describe, ("structure", "properties", "definition"))
     meta_describe.add_argument("--schema", help="Schema name (overrides session default)")
     meta_describe.add_argument("--project", help="Target MaxCompute project")
@@ -166,7 +177,7 @@ def register(subparsers):
     _add_metadata_batch_args(meta_freshness, example={
         "targets": [{"kind": "table", "project": "my_proj", "schema": "default", "name": "orders"}],
         "sections": ["freshness"],
-    }, guidance="Batch requests use 1 to 16 table targets; do not combine them with table or scope flags.")
+    }, guidance="Legacy --stdin or --file takes 1 to 16 tables. Omit all scope and batch flags.")
     _batch_tables(meta_freshness, ("freshness", "latest_partition"))
     meta_freshness.add_argument("--schema", help="Schema name (overrides session default)")
     meta_freshness.add_argument("--project", help="Target MaxCompute project")
