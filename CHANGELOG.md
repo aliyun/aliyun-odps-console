@@ -10,6 +10,7 @@
 - Filtered `job list` requests without dates use the last 24 hours. Repeat the response window with the cursor for subsequent pages. Unfiltered lists keep the existing default of 20 jobs.
 
 ### Fixed
+- Recognize root Quotas when the service reports a zero parent ID and a placeholder nickname. Use the verified root for plans, schedules, capacity and metrics.
 - Directly list endpoints, links, external projects and automatic materialized-view projects, or check same-city support without an empty request. Read all project properties with just `--project`.
 - Reject ignored file, scope and pagination arguments. Clarify the lookup-only deployment requirement for storage estimates and retain explicit opt-in for new tasks.
 

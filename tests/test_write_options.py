@@ -30,8 +30,9 @@ def test_public_write_help_without_config(tmp_path):
     src = Path(__file__).resolve().parents[1] / "src"
     result = subprocess.run(
         [sys.executable, "-m", "maxc_cli", "project", "create", "-h"],
-        cwd=tmp_path, env={"PYTHONPATH": str(src), "HOME": str(tmp_path), "PATH": os.environ["PATH"]},
-        capture_output=True, text=True, check=True,
+        cwd=tmp_path, env={"PYTHONPATH": str(src), "HOME": str(tmp_path), "USERPROFILE": str(tmp_path),
+                           "PATH": os.environ["PATH"], "PYTHONIOENCODING": "utf-8"},
+        capture_output=True, encoding="utf-8", check=True, timeout=30,
     )
     assert "--project" in result.stdout and "--default-quota" in result.stdout
     assert "--request-file" not in result.stdout.split("Example\n", 1)[1].splitlines()[0]

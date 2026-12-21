@@ -171,6 +171,15 @@ def job_filters(request):
     return filters
 
 
+def fe_quota_parent(quota):
+    # FE may encode a root as parent ID "0" and nickname "NONE". Do not
+    # treat a real parent named NONE with a nonzero ID as a root.
+    parent = {key: object.__getattribute__(quota, "parent_" + key) for key in ("id", "name", "nickname")}
+    if parent["id"] in ("0", 0) and not parent["name"] and parent["nickname"] in (None, "", "NONE"):
+        return dict.fromkeys(parent)
+    return parent
+
+
 def fe_quota_snapshot(quota, region):
     def field(name):
         return object.__getattribute__(quota, name)
@@ -185,7 +194,7 @@ def fe_quota_snapshot(quota, region):
         "ref": {"kind": "quota", "name": nickname}, "kind": "compute", "nickname": nickname,
         "id": field("id"), "name": field("name"), "type": getattr(field("resource_system_type"), "value", None),
         "status": getattr(field("status"), "value", None), "tenantId": field("tenant_id"), "region": region,
-        "parent": {"id": field("parent_id"), "name": field("parent_name"), "nickname": field("parent_nickname")},
+        "parent": fe_quota_parent(quota),
         "cluster": field("cluster"), "capacity": capacity,
     }
 
@@ -1053,21 +1062,23 @@ class OperationWorkflows:
                     "The current quota inventory cannot resolve the internal name uniquely; supply the exact nickname or parent."
                 ) from None
             quota = self._read_quota_fe(api, path_id(candidates[0].nickname), tenant_id)
+        observed_parent = fe_quota_parent(quota)
         if (not quota_matches(target, quota.nickname, quota.name) or quota.region_id != api.region
                 or tenant_id and str(quota.tenant_id or "") != tenant_id
-                or parent and not quota_matches(parent["name"], quota.parent_nickname, quota.parent_name)
+                or parent and not quota_matches(parent["name"], observed_parent["nickname"], observed_parent["name"])
                 or root is not None and (quota.parent_id != root.id or quota.id != regional.get("id"))):
             raise BackendConnectionError("The FE did not verify the exact Quota scope.")
         if ref.get("level") is not None:
-            actual = "secondary" if (quota.parent_id or quota.parent_name or quota.parent_nickname) else "primary"
+            actual = "secondary" if any(observed_parent.values()) else "primary"
             if actual != ref["level"]:
                 raise ValidationError("The supplied Quota level conflicts with the verified Quota identity.")
         return quota
 
     def _quota_nickname(self, quota):
         result = {"name": path_id(quota.nickname)}
-        if quota.parent_nickname:
-            result["parent"] = {"name": path_id(quota.parent_nickname)}
+        parent = fe_quota_parent(quota)["nickname"]
+        if parent:
+            result["parent"] = {"name": path_id(parent)}
         return result
 
     def _regional_quota(self, api, ref, *, tunnel=False):
