@@ -626,14 +626,24 @@ class OperationWorkflows:
         return data
 
     def _ops_job_count(self, api, _operation, request):
-        fields(request, ("scope", "window", "statuses"))
-        if request.get("scope") != "principal":
-            raise ValidationError("Job counts require explicit principal scope in the current region.")
+        fields(request, ("scope", "project", "window", "statuses", "source"))
+        project = short_name(request["project"]) if "project" in request else None
+        if (project and "scope" in request) or (not project and request.get("scope") != "principal"):
+            raise ValidationError("Specify one project or explicit principal scope for job counts.")
+        source = request.get("source", "fe")
+        if source not in ("fe", "observation") or (project and source == "observation"):
+            raise ValidationError("Use FE for a project or choose FE or observation for principal scope.")
         start, end = time_window(request.get("window"))
         statuses = request.get("statuses", ["terminated", "failed", "cancelled"])
         if (not isinstance(statuses, list) or not statuses or any(status not in JOB_STATUSES for status in statuses)
                 or len(set(statuses)) != len(statuses)):
             raise ValidationError("Select distinct source job statuses.")
+        if source == "fe":
+            from .job_inspection import inspect_jobs
+
+            if statuses == ["submitted"]:
+                raise FeatureUnavailableError("FE does not expose submitted-only counts. Use observation for index counts.")
+            return inspect_jobs(self.client, api.region, project, request["window"], start, end, statuses)
         counts, origins = {}, {}
         for status in statuses:
             response = api.read("GetJobCount", "/api/v1/jobs/count", query={"from": start, "to": end, "status": status})

@@ -10,7 +10,8 @@ PRIVATE = "must-not-be-projected"
 
 def response(action, method, query, body, headers):
     internal = headers["Host"] == "dw-fixture.invalid"
-    legacy = action in {"GetMetaTableLineage", "GetMetaTableOutput", "GetMetaColumnLineage", "GetProject"}
+    legacy = action in {"GetMetaTableLineage", "GetMetaTableOutput", "GetMetaColumnLineage", "GetProject",
+                        "GetBaseline", "GetBaselineStatus"}
     version = "2020-09-18" if internal else "2020-05-18" if legacy else "2024-05-18"
     if headers.get("x-acs-version") != version:
         return None
@@ -30,8 +31,33 @@ def response(action, method, query, body, headers):
     scan = {"Id": 5, "ProjectId": 17, "Name": "events", "Spec": PRIVATE}
     run = {"Id": 42, "Status": "Pass", "Parameters": [PRIVATE]}
     col = {"ColumnGuid": "odps.test_project.raw_events.id", "ColumnName": "id"}
+    # Two isolated cycles exercise the graph commands, without changing the single-read fixtures.
+    if query.get("Id") in (["2001"], ["2002"]) and method == "GET" and not body:
+        i = int(query["Id"][0])
+        day = 1797264000000 + (i - 2001) * 86400000
+        trigger = day + 86400000
+        if action == "GetTaskInstance" and set(query) == {"Id"}:
+            return {"TaskInstance": {**instance, "Id": i, "Bizdate": day, "WorkflowInstanceType": "Normal",
+                                     "BaselineId": 88,
+                                     "PeriodNumber": 1, "RunNumber": 1, "Status": "Success", "TaskType": "ODPS_SQL",
+                                     "TriggerTime": trigger, "WaitingResourceTime": trigger + 1000,
+                                     "StartedTime": trigger + 3000, "FinishedTime": trigger + (5000 if i == 2001 else 7000)}}
+        if (action in {"ListUpstreamTaskInstances", "ListDownstreamTaskInstances"}
+                and query == {"Id": [str(i)], "PageNumber": ["1"], "PageSize": ["50"]}):
+            return {"PagingInfo": {"PageNumber": 1, "PageSize": 50, "TotalCount": 0, "TaskInstances": []}}
+        return None
+
     # Spell out each transport separately from the product's routing code.
     routes = {
+        "GetBaseline": ("POST", "query", {"ProjectId": 17, "BaselineId": 88},
+                        {"Data": {"BaselineId": 88, "ProjectId": 17, "NodeIds": [42], "Enabled": True,
+                                  "OverTimeSettings": [{"Cycle": 1, "Time": "00:30"}]}}),
+        "GetBaselineStatus": ("POST", "form",
+                              {"BaselineId": 88, "Bizdate": "2026-12-16T00:00:00+0800", "InGroupId": 1},
+                              {"Data": {"BaselineId": 88, "ProjectId": 17, "Bizdate": 1797350400000,
+                                        "InGroupId": 1, "FinishStatus": "FINISH", "Status": "OVER",
+                                        "SlaTime": 1797436800000, "FinishTime": 1797436807000,
+                                        "LastInstance": {"InstanceId": 2002, "NodeId": 42, "Owner": PRIVATE}}}),
         "GetMetaColumnLineage": ("POST", "query",
                                 {"ColumnGuid": "odps.test_project.events.id", "Direction": "up",
                                  "PageNum": 1, "PageSize": 10},

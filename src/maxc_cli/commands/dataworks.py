@@ -4,7 +4,7 @@ from dataclasses import fields
 
 from ..contracts.dataworks import DataWorksQuery
 from ..presentation.results import _emit_envelope
-from .contracts import CommandContract, _manifest_effect
+from .contracts import CommandContract, _manifest_condition, _manifest_effect
 from .registry import _add_required_subparsers, _make_parser, positive_int
 
 
@@ -74,6 +74,24 @@ def register(subparsers):
     for parser in (detail, dependencies):
         parser.add_argument("--instance-id", type=positive_int, required=True, help="DataWorks task instance ID")
 
+    for name, help_text in (
+        ("trace", "Trace one DataWorks instance, its dependencies and scheduling waits."),
+        ("compare", "Compare two DataWorks cycles or two offline trace JSON snapshots."),
+    ):
+        parser = instance(name, help_text, paged=False)
+        target = parser.add_mutually_exclusive_group(required=True)
+        target.add_argument("--instance-id", type=positive_int, help="DataWorks task instance ID")
+        target.add_argument("--from-job", help="MaxCompute instance ID (requires --project and source XML access)")
+        parser.add_argument("--project", help="MaxCompute project owning --from-job")
+        if name == "compare":
+            target.add_argument("--current-file", help="Current trace --json file (offline)")
+            reference = parser.add_mutually_exclusive_group()
+            reference.add_argument("--reference-file", help="Reference trace --json file (offline)")
+            reference.add_argument("--reference-dw-instance-id", type=positive_int, help="Reference DataWorks instance")
+            reference.add_argument("--reference-biz-date", help="Reference business date YYYY-MM-DD (default: automatic)")
+            parser.add_argument("--report-dir", help="New directory for Markdown, JSON and optional SVG")
+        parser.set_defaults(handler=_timeline, maxc_contract=_timeline_contract(name))
+
     quality = _group(children, "quality")
     scans = quality("scans", "List existing data quality scans in a workspace.")
     _workspace(scans)
@@ -90,3 +108,43 @@ def _handle(app, args, stdout):
     query = DataWorksQuery(**{f.name: getattr(args, f.name) for f in fields(DataWorksQuery) if hasattr(args, f.name)})
     envelope = app.dataworks_read(args.resolved_command, query)
     _emit_envelope(envelope, args=args, stdout=stdout, default_format="json")
+
+
+def _timeline_contract(name):
+    compare = name == "compare"
+    online = _manifest_condition("current_file", present=False) if compare else None
+
+    def effects():
+        reads = [
+            _manifest_effect("remote", "read", "dataworks_instance_" + name, when=online),
+            _manifest_effect("remote", "read", "maxcompute_job_source",
+                             when=_manifest_condition("from_job", present=True)),
+        ]
+        if compare:
+            reads.extend([
+                _manifest_effect("local", "read", "trace_files", when=_manifest_condition("current_file", present=True)),
+                _manifest_effect("local", "create", "comparison_report", when=_manifest_condition("report_dir", present=True)),
+            ])
+        return reads
+
+    def requirements():
+        rule = {"when": online, "mode": "required", "reason": "Online instance reads require DataWorks access."}
+        return {key: {"mode": "conditional", "rules": [rule], "otherwise": "none"}
+                for key in ("network", "credentials")}
+
+    return CommandContract(effects=effects, requirements=requirements if compare else None)
+
+
+def _timeline(app, args, stdout):
+    from ..presentation.instance_report import emit_timeline
+    from ..workflows.instance_trace import timeline
+
+    result, chart = timeline(app, args.resolved_command, instance_id=args.instance_id,
+                             from_job=args.from_job, project=args.project,
+                             current_file=getattr(args, "current_file", None),
+                             reference_file=getattr(args, "reference_file", None),
+                             reference_id=getattr(args, "reference_dw_instance_id", None),
+                             reference_date=getattr(args, "reference_biz_date", None),
+                             report_dir=getattr(args, "report_dir", None))
+    emit_timeline(result, chart, args, stdout, cwd=app.cwd)
+    app.log(args.resolved_command, result.status, {"region": result.metadata.get("region")})

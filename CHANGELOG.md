@@ -2,6 +2,31 @@
 
 ## [Unreleased]
 
+## [0.13.4] — 2026-12-23
+
+- `permission execute --project PROJECT --command '…' --allow-write` submits one reviewed MaxCompute security command through the project authorization service. MaxAgent also requires approval.
+- `job list --quota CHILD --parent PARENT` verifies the parent before filtering the observation index. Existing project and account scans are unchanged.
+
+## [0.13.3] — 2026-12-23
+
+- `job count` defaults to caller-visible FE instances by start time. Use one project or the current region. Successful tasks count as `terminated`. Partial coverage returns null totals and separate observed outcomes. A bounded scan reports ratios only over verified successful and failed instances, excluding cancellations. FE cannot distinguish submitted-only jobs.
+- Use `--source observation --scope principal` for the previous GetJobCount index and its original time and status semantics.
+
+## [0.13.2] — 2026-12-22
+
+### Fixed
+- DataWorks comparison timelines distinguish dispatch time from resource queue time. When the queue timestamp is missing, the SVG shows the total wait without assigning a cause.
+
+## [0.13.1] — 2026-12-22
+
+### Changed
+- `dataworks instance compare` now separates upstream waits from scheduled waits, compares subsets of up to three candidate tasks and shows their projected completion times. A verified late schedule can also show the effect of moving only the target trigger. Reports lead with the baseline outcome and recommendations.
+
+## [0.13.0] — 2026-12-22
+
+### Added
+- Inspect dependencies and wait times with `dataworks instance trace`. Compare two runs with `dataworks instance compare` using live instances or saved snapshots. Both commands report whether a verified DataWorks baseline was met and leave the verdict open while the baseline is pending.
+
 ## [0.12.1] — 2026-12-21
 
 ### Fixed

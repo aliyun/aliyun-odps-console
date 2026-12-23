@@ -115,7 +115,7 @@ aliyun maxc catalog table outputs --table-guid odps.my_proj.events --start-date 
 - 上游用 `up`，下游用 `down`。两层表可用表名加项目，三层表需从 DataWorks 获取准确的 `--table-guid`。GUID 与表名、项目参数互斥。
 - 一次读取一页，默认 10 条，最多 100 条。将 `data.pagination.next_cursor` 原样传给 `--cursor`，保持其他条件不变。检查 `has_more` 和告警。历史产出最多翻到第 30 页，可缩小日期范围或用 `--task-id` 筛选。
 - `dw_task_instance_id` 标识 DataWorks 调度实例。历史产出记录不能单独证明目标分区完整，也不能用于枚举所有已配置的产出任务。
-- 公共云使用当前地域的 DataWorks 端点，血缘、产出和工作空间详情用 2020-05-18，空间列表、任务、实例和质量用 2024-05-18。弹内使用 2020-09-18，仅在显式配置 `MAXCOMPUTE_DATAWORKS_ENDPOINT` 后调用，值为获准的主机名和可选端口。失败时不跨环境重试。
+- 公共云使用当前地域的 DataWorks 端点，血缘、产出、智能基线和工作空间详情用 2020-05-18，空间列表、任务、实例和质量用 2024-05-18。弹内使用 2020-09-18，仅在显式配置 `MAXCOMPUTE_DATAWORKS_ENDPOINT` 后调用，值为获准的主机名和可选端口。失败时不跨环境重试。
 
 公共云查询租户工作空间需要明确给出 `dataworks workspace list --tenant`。弹内按成员查询用 `dataworks workspace list --member-id <工号>`，保留 WB 前缀和前导零。两种范围不能互相替代。下面的数字均为示例，按上一步返回的实际 ID 替换。
 
@@ -131,6 +131,25 @@ aliyun maxc dataworks quality get --run-id 75 --json
 ```
 
 `--biz-date` 接受北京时间零点对应的日期，其他时区可传入已确认的业务日零点毫秒时间戳。已知产出实例可直接用 `instance get`。质量扫描 ID 与运行 ID 分开使用，核对运行状态与规则状态。查询不会启动扫描、补数据或返回任务代码、日志和质量样本。详见[授权](src/maxc_cli/skills/references/dataworks-access.md)和[排查指引](src/maxc_cli/skills/references/dataworks.md)。
+
+### 追踪调度实例与比较周期
+
+`trace` 从一个调度实例还原上下游和等待时间。`compare` 对比同一任务的两个周期，分别展示资源组排队、执行变化、关键路径和目标产出可能提前的时间。两条命令均只读，不提交 SQL 或变更调度。
+
+```bash
+aliyun maxc dataworks instance trace --instance-id 1001
+aliyun maxc dataworks instance compare --instance-id 1001 --reference-biz-date 2026-12-14
+aliyun maxc dataworks instance compare --from-job "$MC_INSTANCE_ID" --project my_proj --report-dir ./comparison
+aliyun maxc dataworks instance trace --instance-id 1001 --json > current.json
+aliyun maxc dataworks instance trace --instance-id 997 --json > reference.json
+aliyun maxc dataworks instance compare --current-file current.json --reference-file reference.json --json
+```
+
+- `--instance-id` 是 DataWorks 调度实例 ID。`--from-job` 与 `--project` 配对使用，需能读取 MaxCompute 作业的 SourceXML。在线查询需要相应 DataWorks 权限。离线对比只读取两份完整的 `trace --json` 文件。
+- 指定 `--reference-dw-instance-id` 或 `--reference-biz-date` 时只按指定条件查找。省略时按目标业务日的前 1、7、2 至 6 天依次查找同周期成功实例。普通周期比较运行日完成时刻，补数据比较流程历时。时间按北京时间显示。
+- 每期最多 250 个节点，向上最多 15 层，向下最多 4 层。汇合时比最迟上游早 15 分钟以上的支路保留边界，停止向上展开。检查 `coverage` 与 `outcome`，图不完整或节点无法唯一对应时不推算收益。单节点仍可比较两期时间。
+- 智能基线配置只作参考。已完成的周期实例会核对当期基线、业务日、周期及实际产出实例。核实后 `sla.breached` 为 `true` 或 `false`，`sla.margin_sec` 为承诺时间减基线完成时间。任务成功而基线尚未完成时，`sla.state` 为 `pending`，请稍后重新查询。无法核实时 `sla.breached` 为 `null`，不能依据跨期晚点或当前配置判断破线。
+- 默认显示终端摘要。`--report-dir` 要求新目录，生成 `report.md`、`comparison.json`，在依赖可对齐时生成 `timeline.svg`。模拟保留各节点已有改善并重算触发、并行约束，联合提前量不能直接累加。结果仅用于排查。
 
 ## 时区
 
@@ -369,6 +388,8 @@ src/maxc_cli/
   仅接受已审查的语句级执行参数。
 - **写入开关**：真实上传、取消作业、修改本地表语义标注、提交 Catalog 语义包变更都需要 `--allow-write`。预览、只读查询和普通本地输出不需要。`--allow-write` 不替代 `--force`、`--yes`、目标/版本校验或服务端权限。`maxc agent mcp serve` 默认只转发明确标为只读的工具；显式允许写入时，客户端仍须为每次写入获取用户批准。
 - **实时诊断与本地卸载**：用 `job diagnose` 的 `--native-rules`、`--question`、`--stream`、`--stdin` 或 `--file` 发起远端诊断须加 `--allow-write`。卸载已安装的 Skill 时，`agent skill uninstall` 要求 `--force` 和目标目录中的 MaxC 安装标记。
+- **提交安全命令**需要指定项目和完整命令，例如 `maxc permission execute --project src_demo --command 'ADD TABLE orders TO PACKAGE share_pkg' --allow-write --json`。每次只提交一条无注释命令，允许一个末尾分号。通过项目授权接口执行，保留原文省略的权限。先核对项目、权限和影响范围，在 MaxAgent 内还须逐次审批。完成后用 `permission package get` 等查询命令回读。`--force` 不能代替 `--allow-write`。常规查询优先用专用的只读命令。
+- **按二级配额查作业**可用 `maxc job list --quota child --parent root --start "$START" --end "$END" --json`。核对父子关系后按二级昵称筛选观察索引，空页不能证明没有作业。
 - **原生 ODPS 创建**：`maxc catalog schema create <name> --project <project> --allow-write`、`maxc permission package create <name> --project <project> --allow-write` 和 `maxc permission role create <name> --project <project> --allow-write` 使用原生 ODPS 接口，不回退到 OpenAPI。成功后请独立读回；结果不确定时先读回，不要直接重试创建。
 - **原生 ODPS 权限与属性**：`permission package add-object`（单表、默认 `Select`）/ `permission package remove-object`、`permission role acl grant` / `permission role acl revoke`、`permission role members add` / `permission role members remove` 每次只变更一个明确目标，读回分别用 `permission package get`、`permission role acl get` 和 `permission role members list`。`project description update` 和 `project properties update` 只发送指定字段，读回用 `project get`；属性先开放 `odps.sql.validate.orderby.limit`，不把项目安全属性或模型切换混入普通属性修改。这些写命令均须显式传 `--allow-write`。
 - **项目 Schema 模型**：普通属性可用 `maxc --allow-write project properties update --key odps.sql.validate.orderby.limit --value true --project example`。升级三层模型请用 `maxc --allow-write project enable-schema --project example --confirm-project example`。升级走既有 `UpdateProjectModelTier`，而非改属性或提交 SQL；应视为不可逆，之后用 `project get --project example --key odps.schema.model.enabled` 独立读回。

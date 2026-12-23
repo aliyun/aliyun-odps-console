@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, TextIO
 from ..commands.query import _query_output_format, scoped_sql
 from ..commands.registry import _add_required_subparsers, _make_parser, positive_int
 from ..commands.resource import _add_metadata_batch_args, _add_ops_command, _structured_request
+from ..contracts.mcp_inputs import JOB, SNAPSHOT
 from ..contracts.values import now_utc_iso
 from ..exceptions import ErrorPayload, ValidationError
 from ..models import AgentHints, Envelope, action
@@ -28,6 +29,7 @@ from ..presentation.results import (
 from ..runtime.invocation import current_cli_entry_point
 from ..sql.input import read_sql_input
 from ..state.files import publish_new_output as _publish_new_output
+from . import mcp_inputs
 from .registry import _command_name
 
 if TYPE_CHECKING:
@@ -79,7 +81,7 @@ class _JobListLimit(argparse.Action):
         setattr(namespace, self.dest, values)
 
 
-def register(subparsers):
+def register(subparsers, schemas=None):
     job_parser = _make_parser(subparsers, "job", "job", help="Manage async jobs")
     job_subparsers = _add_required_subparsers(job_parser, dest="job_command")
 
@@ -143,23 +145,9 @@ def register(subparsers):
     job_wait.set_defaults(handler=_handle_job_wait)
 
     job_diagnose = _make_parser(job_subparsers, "diagnose", "job.diagnose", help="Diagnose job status and failure reasons")
-    job_diagnose.add_argument("job_id", nargs="?", help="Job ID returned by submit")
     _add_metadata_batch_args(job_diagnose)
-    mode = job_diagnose.add_mutually_exclusive_group()
-    mode.add_argument("--native-rules", action="store_true",
-                      help="Start a native SQL diagnosis. Requires job ID, --project and --allow-write")
-    mode.add_argument("--question", help="Gateway question for the job. Requires --project and --allow-write, may consume credits")
-    job_diagnose.add_argument("--logview-url", help="Original HTTPS Logview URL instead of job ID, only with --question")
-    job_diagnose.add_argument("--reference-job", nargs=2, metavar="PROJECT JOB_ID", help="Baseline for --question")
-    job_diagnose.add_argument("--related-job", nargs=2, action="append", metavar="PROJECT JOB_ID",
-                              help="Related job for --question, up to three")
-    for flag in ("region", "schema", "task-name", "subquery-id"):
-        job_diagnose.add_argument("--" + flag, help="Exact " + flag.replace("-", " ") + " for --question")
-    job_diagnose.add_argument("--depth", choices=("standard", "deep"), help="Gateway analysis depth with --question (default standard)")
-    job_diagnose.add_argument("--history-window-days", type=positive_int, help="History with --question, 1–30 days (default 7)")
-    job_diagnose.add_argument("--constraint", action="append", help="Constraint with --question, up to 16")
+    mcp_inputs.register(job_diagnose, JOB, (schemas or SNAPSHOT)[JOB])
     job_diagnose.add_argument("--diagnosis-id", help="Read back an existing native diagnosis by its returned diagnosisId")
-    job_diagnose.add_argument("--project", help="Project that owns the job (uses stored submission context when omitted)")
     job_diagnose.add_argument("--json", action="store_true", help="Output as JSON envelope")
     job_diagnose.add_argument(
         "--stream",
@@ -245,6 +233,7 @@ def register(subparsers):
     job_list.add_argument("--start", help="Start of the job window (RFC 3339; project lists use the ODPS front end)")
     job_list.add_argument("--end", help="Exclusive end of the job window (RFC 3339)")
     job_list.add_argument("--quota", help="List jobs by exact compute Quota nickname using the observation index")
+    job_list.add_argument("--parent", help="Verify the parent of the child specified by --quota")
     job_list.add_argument("--anchor-instance", help="Read same-signature jobs for this exact instance using the observation index")
     job_list.add_argument("--instance-id", action="append", help="Filter by an exact instance ID. Repeat to select more than one")
     job_list.add_argument("--status", choices=("running", "terminated", "failed", "cancelled", "submitted", "suspended"),
@@ -263,7 +252,7 @@ def register(subparsers):
     job_list.epilog += "\n\n" + batch_example
     job_list.set_defaults(handler=_handle_job_list, limit_supplied=False)
     for name, operation, summary in (
-        ("count", "job_count", "Count jobs by status for the current principal and region"),
+        ("count", "job_count", "Count visible FE job outcomes in one project or the current region"),
         ("top", "job_top_list", "Read a source-ranked page of jobs by a resource metric"),
         ("snapshot", "job_snapshot_list", "Read timestamped job resource requests and usage for a project or quota"),
     ):
@@ -398,23 +387,19 @@ def _handle_job_logview_save(app: MaxCApp, args: argparse.Namespace, stdout: Tex
 
 
 def _handle_job_diagnose(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> None:
-    gateway = {key: getattr(args, key) for key in (
-        "depth", "history_window_days", "region", "schema", "task_name", "subquery_id", "logview_url"
-    ) if getattr(args, key) is not None}
-    if args.constraint:
-        gateway["constraints"] = args.constraint
-    if args.reference_job:
-        gateway["reference_job"] = {"project": args.reference_job[0], "instance_id": args.reference_job[1]}
-    if args.related_job:
-        gateway["related_jobs"] = [{"project": project, "instance_id": job} for project, job in args.related_job]
-    if gateway and args.question is None:
-        raise ValidationError("Supply --question when specifying Gateway diagnosis options.")
+    gateway = mcp_inputs.values(args)
+    gateway.pop("project", None)
+    gateway.pop("question", None)
+    if gateway and (args.native_rules or args.diagnosis_id or args.stdin or args.file):
+        raise ValidationError("Do not mix Gateway parameters with a native or structured request.")
+    if gateway and args.question is None and not args.stream:
+        raise ValidationError("Supply --question or --stream when specifying Gateway diagnosis options.")
     if args.native_rules or args.question is not None:
-        if not args.project or args.diagnosis_id is not None or args.stdin or args.file:
+        if (not args.project and not args.logview_url) or args.diagnosis_id is not None or args.stdin or args.file:
             raise ValidationError("Supply --project without --diagnosis-id, --stdin or --file.")
         if bool(args.job_id) == bool(args.logview_url):
             raise ValidationError("Supply a job ID, or use --logview-url instead with --question.")
-        request = {"project": args.project}
+        request = {"project": args.project} if args.project else {}
         if args.job_id:
             request["instance_id"] = args.job_id
         if args.native_rules:
@@ -429,6 +414,15 @@ def _handle_job_diagnose(app: MaxCApp, args: argparse.Namespace, stdout: TextIO)
         request = _structured_request(args)
         if request is not None and (args.job_id or args.project):
             raise ValidationError("Use either a structured diagnosis request or job scope flags.")
+        if isinstance(request, dict) and request.get("source") != "native_rules":
+            from ..state.mcp_inputs import structured_schema
+            args.mcp_input_schema = structured_schema(app, request, args.mcp_input_schema)
+    if request is None and args.stream and args.logview_url:
+        if args.job_id:
+            raise ValidationError("Use either a Logview URL or job ID.")
+        request = dict(gateway)
+        if args.project:
+            request["project"] = args.project
     if request is None and not args.job_id:
         raise ValidationError("Supply a job ID, or use --logview-url with --project and --question.")
     if not args.stream and request is None:
@@ -449,9 +443,11 @@ def _handle_job_diagnose(app: MaxCApp, args: argparse.Namespace, stdout: TextIO)
         if args.diagnosis_id is not None:
             envelope = app.job_diagnose_request(request, diagnosis_id=args.diagnosis_id)
         elif request is not None:
-            envelope = app.job_diagnose_request(request, on_progress=emit_progress if args.stream else None)
+            envelope = app.job_diagnose_request(request, on_progress=emit_progress if args.stream else None,
+                                                input_schema=args.mcp_input_schema)
         else:
-            envelope = app.job_diagnose_stream(args.job_id, project=args.project, on_progress=emit_progress)
+            envelope = app.job_diagnose_stream(args.job_id, project=args.project, on_progress=emit_progress,
+                                               options=gateway, input_schema=args.mcp_input_schema)
     except KeyboardInterrupt:
         envelope = Envelope(
             command="job.diagnose",
@@ -524,6 +520,8 @@ def _handle_job_cancel(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -
 
 def _handle_job_list(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> None:
     request = _structured_request(args)
+    if args.parent is not None and (not args.parent.strip() or not args.quota):
+        raise ValidationError("Supply --parent with a child --quota.")
     flags = _job_list_source_flags(args)
     implicit_window = False
     if request is not None:
@@ -551,6 +549,8 @@ def _handle_job_list(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> 
                 request["project"] = project
             if args.quota:
                 request["quota"] = {"name": args.quota}
+                if args.parent:
+                    request["quota"]["parent"] = {"name": args.parent}
             filters = {key: value for key, value in (("instanceIds", args.instance_id),
                        ("status", args.status), ("jobType", args.job_type)) if value}
             if filters:

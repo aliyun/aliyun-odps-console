@@ -24,7 +24,6 @@ if TYPE_CHECKING:
 
 _MANIFEST_LOCAL_NO_AUTH_COMMANDS = frozenset({
     "agent.context",
-    "agent.manifest",
     "agent.skill",
     "agent.skill.diff",
     "agent.skill.install",
@@ -197,6 +196,15 @@ def _manifest_requirements(command: str) -> dict[str, Any]:
                     }
                 ],
             },
+        }
+    if command == "agent.manifest":
+        return {
+            "network": {"mode": "conditional", "rules": [{
+                "when": {"runtime": "mcp_schema_refresh_needed_with_credentials"},
+                "mode": "optional",
+                "reason": "Refresh MCP input schemas on cache miss or expiry. Offline fallback is available.",
+            }]},
+            "credentials": {"mode": "optional"},
         }
     if command in _MANIFEST_LOCAL_NO_AUTH_COMMANDS:
         return {
@@ -422,6 +430,12 @@ def _manifest_effects(command: str, declared_effects: list[dict[str, Any]] | Non
         ],
         "agent.manifest": [
             _manifest_effect("local", "read", "live_parser_tree"),
+            _manifest_effect("remote", "authenticate", "catalog_mcp_access_token",
+                             when={"runtime": "mcp_schema_refresh_needed_with_credentials"}, best_effort=True),
+            _manifest_effect("remote", "read", "mcp_tools_list",
+                             when={"runtime": "mcp_schema_refresh_needed_with_credentials"}, best_effort=True),
+            _manifest_effect("local", "cache", "mcp_input_schemas",
+                             when={"runtime": "mcp_schema_refresh_succeeded"}, best_effort=True),
         ],
         "agent.skill": [
             _manifest_effect("local", "read", "bundled_skill"),
@@ -1265,7 +1279,7 @@ def _manifest_argument(action_obj: argparse.Action) -> dict[str, Any]:
     if positional:
         required = nargs not in {"?", "*"}
     payload: dict[str, Any] = {
-        "name": action_obj.dest,
+        "name": getattr(action_obj, "mcp_key", action_obj.dest),
         "kind": "argument" if positional else "option",
         "flags": list(action_obj.option_strings),
         "required": required,
@@ -1458,6 +1472,8 @@ def _command_manifest(parser: argparse.ArgumentParser) -> dict[str, Any]:
                 "arguments": arguments,
                 "supports_json": any(item["name"] == "json" for item in arguments),
             }
+            if current.get_default("mcp_input_schema"):
+                entry["mcp_input_schema"] = current.get_default("mcp_input_schema")
             if operation_id in OPS_WRITES:
                 operation = OPS_WRITES[operation_id]
                 entry["request_schema"] = ops_write_schemas()[operation.contract]

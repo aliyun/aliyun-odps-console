@@ -231,9 +231,23 @@ class McpHttpClient:
         return self._url
 
     def list_tools(self) -> list[dict[str, Any]]:
-        result = self._request("tools/list", {})
-        tools = result.get("tools") if isinstance(result, dict) else None
-        return list(tools or [])
+        tools = []
+        params = {}
+        seen = set()
+        for _ in range(32):
+            result = self._request("tools/list", params)
+            page = result.get("tools", [])
+            if not isinstance(page, list):
+                raise McpRequestError("MCP tools/list returned invalid tools.")
+            tools.extend(page)
+            cursor = result.get("nextCursor")
+            if not cursor:
+                return tools
+            if not isinstance(cursor, str) or cursor in seen:
+                raise McpRequestError("MCP tools/list returned an invalid cursor.")
+            seen.add(cursor)
+            params = {"cursor": cursor}
+        raise McpRequestError("MCP tools/list exceeded the page limit.")
 
     def call_tool(
         self,

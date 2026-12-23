@@ -81,7 +81,7 @@ def test_manifest_is_deterministic_and_has_one_sorted_entry_per_live_command():
 def test_every_public_manifest_argument_has_nonempty_help():
     manifest = _command_manifest(build_parser())
 
-    assert len(manifest["commands"]) == 236
+    assert len(manifest["commands"]) == 239
     missing = [
         (command["command"], argument["name"])
         for command in manifest["commands"]

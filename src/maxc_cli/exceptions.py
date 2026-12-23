@@ -18,13 +18,15 @@ class ErrorPayload:
     # failure envelopes. NOT serialized to the envelope JSON (schema 2.0
     # stays intact — agents reading the envelope never see it).
     exit_code: 'int' = 1
+    # Server wording must not be rewritten to match the installed CLI name.
+    verbatim_message: bool = False
 
     def to_dict(self) -> 'dict[str, Any]':
         from .runtime.invocation import distribution_cli_text
 
         payload: dict[str, Any] = {
             "code": self.code,
-            "message": distribution_cli_text(self.message),
+            "message": self.message if self.verbatim_message else distribution_cli_text(self.message),
             "recoverable": self.recoverable,
         }
         if self.suggestion:

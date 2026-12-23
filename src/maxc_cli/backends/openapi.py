@@ -83,6 +83,15 @@ class SignedOpenAPI:
                 context["httpStatus"] = status
             if isinstance(code, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", code):
                 context["sourceCode"] = code
+            if self.service == "DataWorks":
+                context.update(provider=self.service, region=self.region)
+                msg = details.get("Message") or details.get("message") if isinstance(details, dict) else None
+                if isinstance(msg, str) and not re.search(
+                    r"(?i)access.?key|credential|secret|password|signature|token|authorization|bearer|https?://|LTAI", msg
+                ):
+                    context["sourceMessage"] = " ".join(msg.split())[:512]
+                if msg == "ResourceNotAuthorized.Api" or code == "ResourceNotAuthorized.Api":
+                    raise PermissionDeniedError("DataWorks denied this API read.", context=context) from exc
             if str(status) in {"401", "403"} or code in {"Forbidden", "NoPermission", "AccessDenied", "Unauthorized"}:
                 verb = "modify" if write else "read"
                 raise PermissionDeniedError(f"The current identity cannot {verb} the requested resource.", context=context) from exc

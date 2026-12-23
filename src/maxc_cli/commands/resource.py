@@ -18,7 +18,7 @@ from ..contracts.native_operations import (
 from ..contracts.resource_writes import OPS_WRITES
 from ..exceptions import ValidationError
 from ..presentation.results import _emit_envelope
-from .contracts import CommandContract
+from .contracts import CommandContract, _manifest_effect
 from .samples import OPS_REQUEST_EXAMPLES
 
 if TYPE_CHECKING:
@@ -302,7 +302,38 @@ _NATIVE_CREATE_TARGETS = {
 }
 
 
+class _ExactSecurityArgument(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None:
+            raise argparse.ArgumentError(self, f"Supply {option_string} exactly once.")
+        setattr(namespace, self.dest, values)
+
+
+def _handle_security_command(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> None:
+    from ..workflows.security_command import single_security_command
+
+    statement = single_security_command(args.security_command)
+    envelope = app.native_security("auth.execute", args.project, None, statement=statement)
+    _emit_envelope(envelope, args=args, stdout=stdout, default_format="json")
+
+
 def _add_native_security(commands, root):
+    if root == "auth":
+        execute = _make_parser(commands, "execute", "auth.execute",
+                               help="Submit one MaxCompute security command to the project authorization service")
+        execute.add_argument("--project", required=True, action=_ExactSecurityArgument,
+                             help="Exact project where the command will run")
+        execute.add_argument("--command", dest="security_command", required=True, action=_ExactSecurityArgument,
+                             metavar="COMMAND",
+                             help="One quoted security command. Confirm the exact text and project before execution.")
+        execute.set_defaults(
+            handler=_handle_security_command, resolved_command="auth.execute",
+            maxc_contract=CommandContract(
+                write_opt_in=True,
+                effects=lambda: [_manifest_effect("remote", "data_mutation", "odps_security_command",
+                                                  agent_allowed=False, confirmation="exact project and security command")],
+            ),
+        )
     for command, (_target, _writes, required) in SECURITY_OPERATIONS.items():
         group, name = command.split(".")
         if group != root:

@@ -72,7 +72,7 @@ OPS_READ_ROUTES: dict[str, tuple[tuple[str, ...], ...]] = {
         _action("ListComputeMetricsBySignature"),
     ),
     "current_principal_grants_get": (_CLIENT,),
-    "job_count": (_action("GetJobCount"),),
+    "job_count": (_CLIENT, _action("GetJobCount")),
     "job_execution_evidence_get": (
         _action("GetJobInfo"),
         _action("GetTaskType"),
@@ -137,6 +137,8 @@ COMMAND_PLANES: dict[str, frozenset[str]] = {
     "dataworks.instance.list": frozenset({DATAWORKS}),
     "dataworks.instance.get": frozenset({DATAWORKS}),
     "dataworks.instance.dependencies": frozenset({DATAWORKS}),
+    "dataworks.instance.trace": frozenset({DATAWORKS}),
+    "dataworks.instance.compare": frozenset({DATAWORKS, LOCAL}),
     "dataworks.quality.scans": frozenset({DATAWORKS}),
     "dataworks.quality.runs": frozenset({DATAWORKS}),
     "dataworks.quality.get": frozenset({DATAWORKS}),

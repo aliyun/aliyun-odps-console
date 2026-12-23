@@ -428,3 +428,11 @@ def test_endpoint_rejects_injection_shaped_region() -> None:
     for bad in ("cn/../evil", "x?y", "a b", "host:443", "#frag"):
         with pytest.raises(ValueError):
             default_endpoint(bad)
+
+
+def test_tool_discovery_paginates_and_bounds_cursor_loops():
+    first = {"jsonrpc": "2.0", "id": 1, "result": {"tools": [{"name": "a"}], "nextCursor": "p2"}}
+    last = {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "b"}]}}
+    assert _client([first, last]).list_tools() == [{"name": "a"}, {"name": "b"}]
+    with pytest.raises(McpRequestError, match="cursor"):
+        _client([first, first]).list_tools()

@@ -41,6 +41,8 @@ def _mcp_client(self, *, require_enabled: bool = True):
         raise ValidationError(
             "Use the user config or an explicit --config file to set a custom MCP endpoint.",
         )
+    if getattr(self, "discovered_mcp_client", None) is not None:
+        return self.discovered_mcp_client
     if self.backend is None or not hasattr(self.backend, "_catalog_rest"):
         raise FeatureUnavailableError(
             "An authenticated MaxCompute connection is required to mint an MCP token.",
@@ -158,6 +160,7 @@ def kb_ask(
     max_docs: 'int | None' = None,
     region: 'str | None' = None,
     command_group: str = "kb",
+    mcp_arguments=None,
 ) -> 'Envelope':
     """Answer from retrieved documentation, with citations kept as first-class output.
 
@@ -166,12 +169,14 @@ def kb_ask(
     under ``source``), so each is projected explicitly instead of sharing one guess.
     """
     started = monotonic()
-    arguments: dict[str, Any] = {"question": question}
-    if max_docs is not None:
-        arguments["max_docs"] = max_docs
-    effective_region = region or self.config.default_region
-    if effective_region:
-        arguments["region"] = effective_region
+    arguments = mcp_arguments
+    if arguments is None:
+        arguments = {"question": question}
+        if max_docs is not None:
+            arguments["max_docs"] = max_docs
+        if region or self.config.default_region:
+            arguments["region"] = region or self.config.default_region
+    effective_region = arguments.get("region")
     structured = self._call_kb_tool("maxcompute_kb_ask", arguments)
     payload = self._kb_payload(
         structured,
@@ -203,15 +208,17 @@ def kb_search(
     context_lines: 'int | None' = None,
     region: 'str | None' = None,
     command_group: str = "kb",
+    mcp_arguments=None,
 ) -> 'Envelope':
     started = monotonic()
-    arguments: dict[str, Any] = {"query": query, "limit": limit}
-    if context_lines is not None:
-        arguments["before_lines"] = context_lines
-        arguments["after_lines"] = context_lines
-    effective_region = region or self.config.default_region
-    if effective_region:
-        arguments["region"] = effective_region
+    arguments = mcp_arguments
+    if arguments is None:
+        arguments = {"query": query, "limit": limit}
+        if context_lines is not None:
+            arguments.update(before_lines=context_lines, after_lines=context_lines)
+        if region or self.config.default_region:
+            arguments["region"] = region or self.config.default_region
+    effective_region = arguments.get("region")
     structured = self._call_kb_tool("maxcompute_kb_search", arguments)
     payload = self._kb_payload(
         structured,

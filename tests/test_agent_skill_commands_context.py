@@ -202,7 +202,7 @@ class TestAgentNativeDiscovery:
         assert "ndjson" in manifest["output_formats"]
         assert "agent.doctor" in commands
         assert "agent.manifest" in commands
-        assert commands["agent.manifest"]["network"] == "none"
+        assert commands["agent.manifest"]["network"] == "conditional"
         assert commands["catalog.cache.status"]["network"] == "none"
         # The summary is deliberately worst-case: ordinary SELECT remains
         # remote compute, while an explicitly authorized --force DDL/DML can

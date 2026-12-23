@@ -87,6 +87,9 @@ def diagnosis_cli(tmp_path, monkeypatch):
 
     def call(respond, *argv, explicit_config=True, allow_write=True):
         def open_request(request, **_kwargs):
+            if json.loads(request.data)["method"] == "tools/list":
+                return _json_response({"jsonrpc": "2.0", "id": json.loads(request.data)["id"],
+                                       "result": {"tools": []}})
             requests.append(request)
             return respond(json.loads(request.data))
 

@@ -12,12 +12,30 @@ command with the reviewed values.
 
 Every resource write requires explicit `--allow-write`. Submit only the confirmed action and parameters.
 The managed MaxAgent CLI will ask the user to approve the exact request. If the user denies the change,
-report that outcome and stop. MaxCompute authorizes the caller on the existing OpenAPI.
+report that outcome and stop. MaxCompute checks the caller's permissions at the selected service.
 
 A source request ID identifies the write response. Always read the original resource independently to
 confirm the resulting state. After a timeout or uncertain response, read back before proposing any
 further write. For Quota and schedule updates, preserve the original resource identity and version
 fields, and verify every affected object after a batch change.
+
+## Security commands
+
+When the user supplies a MaxCompute security command, send the exact command to the
+project authorization service with `permission execute`. Use the typed permission reads
+for ordinary lookups. This entry requires `--allow-write` even for a read. Confirm the
+project and the complete command first. MaxAgent also requires approval for each call.
+Pass a single quoted command without comments. Do not use `query` or `--force`.
+
+For example, after confirming the existing Package, table, and default privileges:
+
+```bash
+{{cli}} permission execute --project "$PROJECT" --command 'ADD TABLE orders TO PACKAGE share_pkg' --allow-write --json
+{{cli}} permission package get share_pkg --project "$PROJECT" --json
+```
+
+Preserve omitted privileges and explicit privileges as written. Check the readback
+before continuing. A project allowed to install a Package still needs to install it.
 
 ## Quota schedules
 

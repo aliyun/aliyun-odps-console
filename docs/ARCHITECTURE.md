@@ -65,3 +65,23 @@ flowchart TB
 - 缓存和作业上下文分别由 `LocalCache`、`JobStore` 管理。保留延迟创建、锁、文件权限和原子更新。诊断与 SQL 续查复用原项目、地域和回执。
 - 普通 JSON 响应遵循 Envelope v2。CSV/NDJSON 记录输出和 Job 流使用各自的格式。Agent 优先使用结构化 `agent_hints.actions`。随包 Skill 位于 `src/maxc_cli/skills/`。
 - 源码最低支持 Python 3.9。回环 FT 使用隔离配置、合成凭证、MaxCompute Emulator 和协议夹具。实服证据单独记录环境、命令、请求 ID 与读回结果。制品的构建、测试和发布分别验收。[用户运行指引](../AGENTS.md) · [开发指引](../CLAUDE.md) · [版本发布验收](release-e2e.md)
+
+## MCP Tool 参数发现
+
+`knowledge ask`、`knowledge search`、`job diagnose` 的 Gateway 路径通过
+`tools/list` 读取三个固定 Tool 的 `inputSchema`。新增参数由 `commands/mcp_inputs.py`
+生成，`agent manifest` 的 `mcp_input_schema` 保留必填条件和嵌套约束。只有
+`tools/call` 执行具体业务。FE 快照、原生规则诊断和诊断续查保持原有路由。
+
+- 位置参数依次映射到 `question`、`query`、`instance_id`。保留 `--context-lines`、
+  `--constraint`、`--reference-job PROJECT JOB_ID` 和 `--related-job PROJECT JOB_ID`。
+- 下划线参数名映射到连字符。布尔值使用正反选项，数组、对象通过 JSON 提供。
+  服务端默认值用于展示。除原有地域、搜索条数等兼容行为外，不自动补发默认值。
+- `--model-mode enhanced` 可能消耗 MaxAgent Credits，需明确提供 `--allow-write`。
+  新增涉及费用、权限或副作用的参数仍需单独评审。
+- 执行时首次发现、缓存超过一小时或遇到未知选项会刷新。相关命令帮助和全量或对应命令的 Manifest 在有可用凭证且缓存缺失或过期时尝试刷新，最多等待 2 秒。失败时回退到已有缓存或
+  `contracts/mcp_inputs.py` 内置快照。快照按 Gateway aec4f35c 源码整理，保留部分旧版
+  CLI 校验。若无法识别访问身份，不跨进程复用缓存。
+- 本版接受对象根节点、简单字段名、无环本地定义引用。远程引用、正则约束、
+  与 CLI 控制选项重名或不兼容的 Schema 回退到可用缓存或快照。上线前需核对
+  目标地域的实际 Schema 和默认行为，并验证该地域的认证和计费提示。

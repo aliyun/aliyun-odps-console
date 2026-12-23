@@ -13,6 +13,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from release_e2e.fe_ops import SCHEMA_PROJECT
 from release_e2e.pop import control_plane_commands, pop_proxy
 from release_e2e.services import JOB_WINDOW, JOB_WINDOW_OUTCOMES, PROJECT, emulator, fixtures
 from release_e2e.upgrade import isolated_env, require
@@ -107,7 +108,6 @@ def data_commands(cli):
 
     for command, argv, key in (
         ("project.list", [], "projects"),
-        ("catalog.schema.list", [], "schemas"),
         ("catalog.table.list", [], "tables"),
         ("catalog.function.list", [], "functions"),
         ("catalog.function.describe", ["fixture_fn"], "function"),
@@ -117,6 +117,11 @@ def data_commands(cli):
         ("catalog.table.freshness", ["events"], "freshness"),
     ):
         cli.call(command, *argv, keys=(key,))
+
+    for project, model, expected in ((PROJECT, "2-tier", []), (SCHEMA_PROJECT, "3-tier", [{"name": "default"}])):
+        data = cli.call("catalog.schema.list", "--project", project, keys=("schemas", "namespace_model"))
+        cli.expect("catalog.schema.list", data.get("namespace_model") == model and data.get("schemas") == expected,
+                   f"Incorrect schema listing for {model} project")
 
     for command, section in (("catalog.table.describe", "structure"), ("catalog.table.freshness", "freshness")):
         batch = cli.call(command, "--project", PROJECT, "--table", "demo", "--table", "events",
@@ -162,6 +167,9 @@ def data_commands(cli):
 
 
 def windowed_job_list(cli):
+    no_child = cli.process("job.list", ["job", "list", "--parent", "root", "--json"])
+    cli.expect("job.list", no_child.returncode == 1 and "VALIDATION_ERROR" in no_child.stdout,
+               "A parent-only filter must not broaden the job list")
     args = ("--project", PROJECT, "--start", JOB_WINDOW[0], "--end", JOB_WINDOW[1], "--limit", "50")
     result = cli.call("job.list", *args, keys=("runs", "provenance"))
     cli.expect("job.list", result.get("provenance", {}).get("action") == "ListInstances"
@@ -324,7 +332,7 @@ def remote_commands(cli):
     cli.call("semantic.package.delete", name, "--expected-spec-id", "fixture_spec", "--yes", "--allow-write", *namespace)
 
 
-def native_commands(cli):
+def native_commands(cli, fe_traffic):
     project = ("--project", PROJECT)
     role = ("fixture", *project)
     account = ("--principal", "ALIYUN$fixture")
@@ -339,6 +347,15 @@ def native_commands(cli):
     cli.call("permission.role.members.remove", *role, *account, "--allow-write")
     cli.call("permission.role.acl.grant", *role, *table, "--privilege", "select", "--allow-write")
     cli.call("permission.role.acl.revoke", *role, *table, "--privilege", "select", "--allow-write")
+    security = "ADD TABLE fixture_orders TO PACKAGE fixture_share"
+    receipt = ("POST", f"/projects/{PROJECT}/authorization", security)
+    before = fe_traffic.count(receipt)
+    denied = cli.process("permission.execute", ["permission", "execute", *project, "--command", security, "--json"])
+    cli.expect("permission.execute", denied.returncode == 2 and "WRITE_OPT_IN_REQUIRED" in denied.stdout
+               and fe_traffic.count(receipt) == before, "Missing write opt-in did not stop the security command")
+    cli.call("permission.execute", *project, "--command", security + ";", "--allow-write", keys=("result",))
+    cli.expect("permission.execute", fe_traffic.count(receipt) == before + 1,
+               "The original Package command must reach the exact project authorization API once")
     cli.call("permission.package.get", *role)
     cli.call("permission.package.add-object", *role, *table, "--object-type", "table",
              "--privilege", "select", "--allow-write")
@@ -388,6 +405,7 @@ def legacy_commands(cli, job_id):
         ("catalog.partition.latest", "meta latest-partition", ["events"], "meta latest-partition", "partition", None),
         ("catalog.partition.list", "meta partitions", ["events"], "meta partitions", "partitions", None),
         ("catalog.schema.list", "meta list-schemas", [], "meta list-schemas", "schemas", None),
+        ("catalog.schema.list", "meta list-schemas", ["--project", SCHEMA_PROJECT], "meta list-schemas", "schemas", None),
         ("catalog.table.list", "meta list-tables", ["--limit", "1"], "meta list-tables", "tables", None),
         ("catalog.table.search", "meta search", ["demo", "--limit", "1"], "meta search", "search", None),
         ("catalog.column.search", "meta search-columns", ["id"], "meta search-columns", "search", None),
@@ -408,7 +426,11 @@ def legacy_commands(cli, job_id):
         cli.expect(current, result.returncode == 0 and payload.get("status") in statuses,
                    f"Legacy invocation {legacy} failed")
         cli.expect(current, payload.get("command") == command, f"Legacy envelope command changed for {command}")
-        if field == "rows":
+        if field == "schemas":
+            model, expected = ("3-tier", [{"name": "default"}]) if arguments else ("2-tier", [])
+            cli.expect(current, data.get("namespace_model") == model and data.get("schemas") == expected,
+                       f"Incorrect legacy schema listing for {model} project")
+        elif field == "rows":
             cli.expect(current, (data.get("result") or {}).get("rows") == [{"e2e_value": 7}],
                        "Legacy query did not return the expected row")
         else:
@@ -454,7 +476,7 @@ def acceptance(executable, root, upstream, expected_version, baseline=None):
         job_id = job_commands(cli)
         legacy_commands(cli, job_id)
         remote_commands(cli)
-        native_commands(cli)
+        native_commands(cli, fe_traffic)
         control_plane_commands(cli, proxy, pop_traffic, fe_traffic)
         missing = advertised - cli.attempted
         unexpected = cli.attempted - advertised

@@ -1591,7 +1591,8 @@ def test_quota_job_list_validates_source_status_and_type_filters_and_binds_the_c
 
 
 @pytest.mark.parametrize("argv,request_json,action,source_result", [
-    (["job", "count"], {"scope": "principal", "window": JOB_WINDOW}, "GetJobCount", {"data": 3}),
+    (["job", "count"], {"scope": "principal", "source": "observation", "window": JOB_WINDOW},
+     "GetJobCount", {"data": 3}),
     (["permission", "audit", "project"], {"projects": ["bird"], "dimensions": ["trusted"]},
      "GetTrustedProjects", {"data": []}),
 ])
@@ -1973,7 +1974,9 @@ def test_ranked_jobs_and_counts_use_source_metric_and_status():
     top = backend._ops_jobs(api, "job_top_list", {"scope": "principal", "window": JOB_WINDOW, "metric": "cpu"})
     assert api.maxcompute.call_args.kwargs["query"]["orderColumn"] == "cuUsage"
     assert top["runs"][0]["metricValue"] == 45 and top["runs"][0]["owner"] == "tester"
-    result = backend._ops_job_count(api, "job_count", {"scope": "principal", "window": JOB_WINDOW})
+    result = backend._ops_job_count(api, "job_count", {
+        "scope": "principal", "source": "observation", "window": JOB_WINDOW,
+    })
     assert result["counts"] == {"terminated": 10, "failed": 2, "cancelled": 1}
     assert [call.kwargs["query"]["status"] for call in api.read.call_args_list] == ["terminated", "failed", "cancelled"]
 

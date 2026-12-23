@@ -11,6 +11,7 @@ from ..contracts.semantic import (
     SemanticError,
     change_plan,
     digest,
+    draft_content_matches,
     identifier,
     namespace_id,
     read_json,
@@ -692,21 +693,39 @@ class SemanticManager:
             if plan["hasContentChanges"] and current["revisionId"]:
                 params["expectedDraftRevisionId"] = current["revisionId"]
             response = self.request("PATCH", name, body=plan["body"], params=params)
-            written_revision = None
+            context = {"specId": current["identity"]["specId"]}
             try:
                 written_revision = slot(response, "USER_DRAFT").get("revisionId")
+                context["revisionId"] = written_revision
+                if plan["hasContentChanges"] and not written_revision:
+                    raise ValueError("missing draft revision")
                 observed = self.read(name, include_lineage=include_lineage)
+                if (plan["hasContentChanges"] and observed["identity"] == current["identity"]
+                        and observed["revisionId"] == current["revisionId"] != written_revision):
+                    # A just-accepted PATCH can briefly read as its previous revision.
+                    # Only repeat the GET, never the write.
+                    observed = self.read(name, include_lineage=include_lineage)
+                if observed["identity"] != current["identity"]:
+                    raise ValueError("package identity changed")
+                if plan["hasContentChanges"] and observed["revisionId"] != written_revision:
+                    context["observedRevisionId"] = observed["revisionId"]
+                    raise ValueError("draft revision mismatch")
                 expected = {**current["content"], **plan["body"].get("draft", {}).get("userDraft", {}).get("content", {})}
-                # A cleared optional section may be omitted by the server.
-                actual = observed["content"]
-                content_matches = all(actual.get(k, []) == v if v == [] else actual.get(k) == v for k, v in expected.items())
+                if not draft_content_matches(expected, observed["content"]):
+                    raise ValueError("draft content mismatch")
                 object_expected = {**current["object"], **{k: v for k, v in plan["body"].items() if k != "draft"}}
-                if (observed["identity"] != current["identity"] or not content_matches
-                        or observed["object"] != object_expected
-                        or (plan["hasContentChanges"] and (not written_revision or observed["revisionId"] != written_revision))):
-                    raise ValueError("readback mismatch")
+                if observed["object"] != object_expected:
+                    raise ValueError("package metadata mismatch")
             except Exception as exc:
-                raise SemanticError("SEMANTIC_WRITE_UNCERTAIN", "Patch was accepted but readback could not verify the exact result. Do not repeat it automatically.", context={"specId": current["identity"]["specId"], "revisionId": written_revision}) from exc
+                if isinstance(exc, SemanticError):
+                    context["readbackError"] = exc.to_payload().to_dict()
+                elif isinstance(exc, ValueError):
+                    context["reason"] = str(exc)
+                raise SemanticError(
+                    "SEMANTIC_WRITE_UNCERTAIN",
+                    "Patch was accepted but readback could not verify the exact result. Do not repeat it automatically.",
+                    context=context,
+                ) from exc
             return {"applied": True, "identity": observed["identity"], "revisionId": observed["revisionId"], "planDigest": plan["planDigest"], "contentSha256": digest(observed["content"])}
         if operation == "publish":
             self.confirm(options.get("yes"))

@@ -1,5 +1,7 @@
 """Package edits must preserve content, reject stale plans and verify writes."""
 import copy
+import errno
+import hashlib
 import json
 import os
 from io import StringIO
@@ -395,6 +397,51 @@ def test_input_json_fail_closed(tmp_path, raw):
         read_json(str(path))
 
 
+def test_export_without_hard_links(tmp_path, monkeypatch):
+    target = tmp_path / "package.json"
+
+    def unsupported(*args):
+        raise OSError(errno.EOPNOTSUPP, "hard links unsupported")
+
+    monkeypatch.setattr(os, "link", unsupported)
+    result = write_json(str(target), {"name": "销售"})
+    raw = target.read_bytes()
+    assert json.loads(raw) == {"name": "销售"}
+    assert result["bytes"] == len(raw)
+    assert result["sha256"] == hashlib.sha256(raw).hexdigest()
+    if os.name == "posix":
+        assert target.stat().st_mode & 0o777 == 0o600
+    else:
+        assert os.access(target, os.R_OK | os.W_OK)
+    assert list(tmp_path.iterdir()) == [target]
+
+
+@pytest.mark.parametrize("failure", ["race", "interrupted", "permission"])
+def test_export_publish_failure_preserves_other_files(tmp_path, monkeypatch, failure):
+    target = tmp_path / "package.json"
+
+    def fail_link(staged, output):
+        if failure == "race":
+            output.write_text("keep")
+        code = errno.EPERM if failure == "permission" else errno.ENOTSUP
+        raise OSError(code, "link failed")
+
+    def interrupt(source, output):
+        output.write(b"partial")
+        raise OSError(errno.EIO, "write failed")
+
+    monkeypatch.setattr(os, "link", fail_link)
+    monkeypatch.setattr("shutil.copyfileobj", interrupt)
+    with pytest.raises(ValidationError) as caught:
+        write_json(str(target), {"name": "sales"})
+    assert caught.value.__cause__.errno == {
+        "race": errno.EEXIST, "interrupted": errno.EIO, "permission": errno.EPERM,
+    }[failure]
+    if failure == "race":
+        assert target.read_text() == "keep"
+    assert list(tmp_path.iterdir()) == ([target] if failure == "race" else [])
+
+
 def test_export_rejects_links_and_unapproved_overwrite(tmp_path):
     target = tmp_path / "target"
     target.write_text("keep")
@@ -607,3 +654,117 @@ def test_environment_sts_semantic_scope(monkeypatch):
     with pytest.raises(ValidationError):
         SemanticManager(backend, None)
     assert backend.calls == []
+
+
+@pytest.mark.parametrize("section,value,field", [
+    ("semanticModel", {"logicalTables": [{"name": "orders"}]}, "logicalTables[0].baseTable"),
+    ("semanticModel", {"logicalTables": [{"name": "orders", "baseTable": "p.s.t",
+                                         "dimensions": [{"name": "day", "dataType": "STRING"}]}]},
+     "logicalTables[0].dimensions[0].expr"),
+    ("semanticModel", {"logicalTables": [{"name": "orders", "baseTable": "p.s.t",
+                                         "timeDimensions": [{"name": "day", "expr": "ds", "dataType": "STRING"}]}]},
+     "timeDimensions[0].dataType"),
+    ("semanticModel", {"logicalTables": [{"name": "orders", "baseTable": "p.s.t",
+                                         "dimensions": [{"name": "day", "expr": "ds", "isEnum": True}]}]},
+     "dimensions[0].enumValues"),
+    ("semanticModel", {"namedFilters": [{"name": "paid"}]}, "namedFilters[0].sqlFragment"),
+    ("semanticModel", {"approvedRelationships": [{"name": "rel"}]}, "approvedRelationships[0].leftTable"),
+    ("metricDefinitions", [{"name": "total", "expr": "price"}], "[0].semanticType"),
+    ("metricDefinitions", [{"name": "total", "logicalTable": "orders"}], "[0].logicalTable"),
+    ("metricDefinitions", [{"name": "total", "semanticType": "MEASURE", "expr": "price"}], "[0].baseLogicalTable"),
+    ("metricDefinitions", [{"name": "total", "semanticType": "MEASURE", "baseLogicalTable": "orders",
+                             "expr": "SUM(price)"}], "[0].expr"),
+    ("metricDefinitions", [{"name": "rate", "semanticType": "CALCULATED_METRIC", "derivedMetric": {}}],
+     "[0].derivedMetric.formula"),
+    ("instructions", {"businessRules": [{"id": "one"}, {"id": "one"}]}, "businessRules[1].id"),
+    ("instructions", {"defaultFilters": [{"table": "orders"}]}, "defaultFilters[0].sqlFragment"),
+    ("verifiedQueries", [{"name": "v", "sqlTemplate": "select {x}"}], "[0].sqlTemplate"),
+    ("glossary", [{"term": "total"}, {"term": "total"}], "[1].term"),
+    ("benchmarks", {"questions": [42]}, "questions[0]"),
+])
+def test_invalid_edits_block_diff_and_apply_before_patch(package, section, value, field):
+    backend, manager, path = package
+    doc = read_json(str(path))
+    doc["content"][section] = value
+    save(path, doc)
+    for operation in ("diff", "apply"):
+        with pytest.raises(ValidationError) as exc:
+            manager.execute(operation, name="sales", file=str(path), plan_digest="0" * 64, yes=True)
+        assert "content." + section in str(exc.value)
+        assert field in str(exc.value)
+    assert all(call[0] == "GET" for call in backend.calls)
+
+
+def test_valid_sections_keep_extensions_and_allow_later_edits(package):
+    backend, manager, path = package
+    doc = read_json(str(path))
+    doc["content"].update({
+        "semanticModel": {"logicalTables": [{"name": "orders", "baseTable": "p.s.t",
+                                             "dimensions": [{"name": "day", "expr": "ds", "future": 1}]}]},
+        "metricDefinitions": [
+            {"name": "total", "expr": "price", "semanticType": "MEASURE",
+             "baseLogicalTable": "orders", "defaultAggregation": "SUM"},
+            {"name": "rate", "semanticType": "CALCULATED_METRIC", "derivedMetric": {"formula": "total / 100"}},
+        ],
+        "instructions": {"businessRules": [{"id": "paid"}]},
+        "verifiedQueries": [{"name": "v", "sqlTemplate": "select {x}", "parameters": [{"name": "x"}]}],
+        "benchmarks": {"questions": [{"id": "q1"}]},
+    })
+    save(path, doc)
+    assert apply(manager, path)[1]["applied"]
+    # A value added by a newer Catalog must still round-trip on an unrelated edit.
+    backend.spec["draft"]["userDraft"]["content"]["metricDefinitions"][0]["semanticType"] = "FUTURE"
+    manager.execute("export", name="sales", output=str(path), overwrite=True)
+    doc = read_json(str(path))
+    doc["content"]["glossary"] = [{"term": "total"}]
+    save(path, doc)
+    plan, _ = apply(manager, path)
+    assert plan["updateMask"] == ["draft.userDraft.content.glossary"]
+
+
+@pytest.mark.parametrize("case", ["empty", "lag", "content", "revision", "extension", "missing", "identity"])
+def test_patch_verifies_actual_content_without_replaying_write(package, case):
+    backend, manager, path = package
+    doc = read_json(str(path))
+    doc["content"]["semanticModel"] = {"logicalTables": [{
+        "name": "orders", "baseTable": "p.s.t", "dimensions": [
+            {"name": "channel", "expr": "channel", "synonyms": [], "extension": []}
+        ],
+    }]}
+    save(path, doc)
+    before = copy.deepcopy(backend.spec)
+    original = backend.semantic_request
+    reads = []
+
+    def respond(namespace, method, *args, **kwargs):
+        result = original(namespace, method, *args, **kwargs)
+        if method == "GET" and "userDraft" in result["draft"]:
+            reads.append(method)
+            draft = result["draft"]["userDraft"]
+            dimension = draft["content"]["semanticModel"]["logicalTables"][0]["dimensions"][0]
+            if case == "lag" and len(reads) == 1:
+                return before
+            if case == "empty":
+                del dimension["synonyms"]
+            if case == "content":
+                dimension["expr"] = "other"
+            if case == "extension":
+                del dimension["extension"]
+            if case == "revision":
+                draft["revisionId"] = "r2"
+            if case == "identity":
+                result["specId"] = "other"
+        if method == "PATCH" and case == "missing":
+            return {}
+        return result
+
+    backend.semantic_request = respond
+    if case in ("empty", "lag"):
+        assert apply(manager, path)[1]["revisionId"] == "r1"
+        assert len(reads) == (2 if case == "lag" else 1)
+    else:
+        with pytest.raises(SemanticError) as exc:
+            apply(manager, path)
+        assert exc.value.error_code == "SEMANTIC_WRITE_UNCERTAIN"
+        assert exc.value.context["reason"]
+    assert sum(call[0] == "PATCH" for call in backend.calls) == 1
