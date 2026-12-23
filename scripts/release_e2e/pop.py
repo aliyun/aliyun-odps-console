@@ -266,6 +266,20 @@ def dataworks_commands(cli, traffic):
     cli.expect(name, data.get("outputs") and data["outputs"][0]["dw_task_instance_id"] == 1001
                and data["pagination"]["total"] == 1, "DataWorks output record missing")
 
+    reads = ["GET GetTaskInstance /", "GET ListUpstreamTaskInstances /", "GET ListDownstreamTaskInstances /"]
+    current = reads + ["POST GetBaseline /", "POST GetBaselineStatus /"]
+    name = "dataworks.instance.trace"
+    data = check_exchange(cli, name, ["--instance-id", "2002"], current, traffic)
+    cli.expect(name, data.get("sla", {}).get("breached") is True, "Expected verified baseline status")
+    cli.expect(name, data.get("scope") == "single_node" and dataworks.PRIVATE not in json.dumps(data),
+               "Expected a projected trace without task scripts")
+    name = "dataworks.instance.compare"
+    data = check_exchange(cli, name, ["--instance-id", "2002", "--reference-dw-instance-id", "2001"],
+                          current + reads, traffic)
+    cli.expect(name, data.get("sla", {}).get("overdue_sec") == 7, "Expected actual baseline deadline")
+    cli.expect(name, data.get("finish_drift_sec") == 2 and dataworks.PRIVATE not in json.dumps(data),
+               "Expected a two-second drift without task scripts")
+
     for name, args, event, field, expected in dataworks.cases("MAXCOMPUTE_DATAWORKS_ENDPOINT" in cli.env):
         data = check_exchange(cli, name, args.split(), [event + " /"], traffic)
         cli.expect(name, dataworks.PRIVATE not in json.dumps(data), "Unexpected raw DataWorks content")

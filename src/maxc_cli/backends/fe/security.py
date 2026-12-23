@@ -68,7 +68,10 @@ def execute_security_operation(client, command, project, name, **options):
         if command == "auth.role-members":
             _identifier(name, "role")
             return [user.display_name for user in client.list_role_users(name, project=project)]
-        statement = _statement(command, name, **options)
+        if command == "auth.execute":
+            statement = options["statement"]
+        else:
+            statement = _statement(command, name, **options)
         source_project = client.get_project(project)
         result = source_project.run_security_query(statement, schema=options.get("schema"), output_json=False)
         if isinstance(result, source_project.AuthQueryInstance):

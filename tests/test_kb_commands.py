@@ -28,6 +28,9 @@ class StubMcpClient:
         self.error = error
         self.calls = []
 
+    def list_tools(self):
+        return []
+
     def call_tool(self, name, arguments):
         self.calls.append((name, arguments))
         if self.error:

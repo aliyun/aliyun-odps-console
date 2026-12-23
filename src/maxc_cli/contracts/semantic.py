@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from ..exceptions import MaxCError, ValidationError
+from ..state.files import publish_new_output
+from .semantic_validation import validate_changes
 
 FORMAT = "maxc.semantic/v1"
 SECTIONS = (
@@ -23,7 +25,7 @@ MAX_FILE_BYTES = 16 * 1024 * 1024
 
 
 class SemanticError(MaxCError):
-    """Stable semantic errors never include raw transport messages or credentials."""
+    """Expose Catalog business messages separately from local transport exceptions."""
 
     recoverable = False
 
@@ -33,6 +35,11 @@ class SemanticError(MaxCError):
             "write, reconcile the remote state; do not automatically repeat the mutation."
         ))
         self.error_code = code
+
+    def to_payload(self):
+        payload = super().to_payload()
+        payload.verbatim_message = bool(self.context and "httpStatus" in self.context)
+        return payload
 
 
 def identifier(value: str, *, name: bool = False) -> str:
@@ -113,10 +120,10 @@ def write_json(value: str, document: dict, *, overwrite: bool = False) -> dict:
         if overwrite:
             os.replace(temporary, path)
         else:
-            os.link(temporary, path)
+            publish_new_output(temporary, path)
         return {"path": str(path), "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
     except OSError as exc:
-        raise ValidationError("Could not atomically publish semantic export; the existing file was preserved.") from exc
+        raise ValidationError("Could not publish semantic export.") from exc
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
@@ -277,6 +284,7 @@ def change_plan(document: dict, current: dict) -> dict:
             raise ValidationError("The first draft requires dataReferences.")
         content = desired_content
     obj = {k: v for k, v in desired_object.items() if current["object"].get(k) != v}
+    validate_changes(content, obj)
     mask = ["dataScope.dataReferences" if k == "dataScope" else k for k in obj]
     mask += ["draft.userDraft.content." + k for k in content]
     body = dict(obj)
@@ -290,3 +298,40 @@ def change_plan(document: dict, current: dict) -> dict:
     # Bind the entire observed object/content, including preserved fields.
     plan["planDigest"] = digest({"plan": plan, "observed": current})
     return plan
+
+
+# Catalog can omit empty repeated fields. Only allow this at known schema
+# paths, never for unknown extensions or arbitrary nested lists.
+_OPTIONAL_LISTS = {
+    "": {"glossary", "metricDefinitions", "verifiedQueries"},
+    "semanticModel": {"logicalTables", "namedFilters", "approvedRelationships"},
+    "semanticModel.logicalTables": {"dimensions", "timeDimensions", "synonyms"},
+    "semanticModel.logicalTables.dimensions": {"synonyms", "sampleValues", "tags", "enumValues"},
+    "instructions": {"dialectNotes", "supportedFunctions", "unsupportedStandardSql", "defaultFilters",
+                     "timeConventions", "businessRules"},
+    "metricDefinitions": {"synonyms", "filterRefs", "defaultFilters", "typicalQuestions",
+                          "nonAdditiveDimensions", "tags"},
+    "benchmarks": {"questions"},
+}
+
+
+def draft_content_matches(expected, observed, path=""):
+    """Compare a full draft without normalizing the reviewed bytes or digest."""
+    if type(expected) is not type(observed):
+        return False
+    if isinstance(expected, list):
+        return len(expected) == len(observed) and all(
+            draft_content_matches(left, right, path) for left, right in zip(expected, observed)
+        )
+    if not isinstance(expected, dict):
+        return expected == observed
+    for key in expected.keys() | observed.keys():
+        if key not in expected or key not in observed:
+            if not path and key == LINEAGE_SECTION and expected.get(key) is None and observed.get(key) is None:
+                continue
+            if key in _OPTIONAL_LISTS.get(path, ()) and expected.get(key, []) == observed.get(key, []) == []:
+                continue
+            return False
+        if not draft_content_matches(expected[key], observed[key], f"{path}.{key}" if path else key):
+            return False
+    return True

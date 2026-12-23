@@ -164,10 +164,13 @@ QUERIES = {
         "For slot or slot_max, supply --project for shared access and omit it for a dedicated Quota. " + MINUTES,
         ("--project my_proj --summary slot " + PERIOD,)),
     "job.count": Query((
-        Flag("scope", "Use principal to count jobs for the current account and region.", choices=("principal",),
-             required=True), *_window(),
-        Flag("status", "Default: terminated, failed and cancelled.", "statuses", STATUS, repeat=5),
-    ), "--scope principal --status failed " + PERIOD),
+        SCOPE, OPTIONAL_PROJECT, *_window(),
+        Flag("source", "Default: fe. Use observation for legacy principal index counts.", choices=("fe", "observation")),
+        Flag("status", "Default: terminated (successful on FE), failed and cancelled. FE cannot isolate submitted.",
+             "statuses", STATUS, repeat=5),
+    ), "--scope principal --status failed " + PERIOD,
+        PROJECT_SCOPE + " Counts visible FE instances by start time. Check coverage.complete and rates before "
+        "reporting totals or percentages. Partial scans return null totals and observed outcomes."),
     "job.top": Query((
         *TARGET, *_window(31), Flag("metric", "Rank by this resource.", choices=("cpu", "memory", "input_bytes",
                                                                                  "duration"), required=True),
@@ -367,6 +370,8 @@ def build(args: argparse.Namespace, default_project=None):
             raise ValidationError("Omit --parent for --level primary.")
     if "scope" in request and any(key in request for key in ("project", "quota", "project-id", "schema", "table")):
         raise ValidationError("Use --scope principal alone, without a project, schema, table or Quota.")
+    if path == "job.count" and not request.keys() & {"project", "scope"}:
+        raise ValidationError(PROJECT_SCOPE)
     if path.startswith("billing."):
         _billing(path, request)
     elif path.startswith("storage."):

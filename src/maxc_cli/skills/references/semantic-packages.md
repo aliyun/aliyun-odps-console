@@ -88,8 +88,10 @@ The portable `maxc.semantic/v1` document strips server-generated `tableId` from
 physical references; identity stays in its separate envelope. Existing unknown
 nested fields are preserved. Unknown top-level content sections fail closed.
 Local content hashes describe normalized editable JSON, not server section-hash
-canonicalization. Exports use owner-only files, atomic publication and explicit
-`--overwrite`; symlink/reparse paths are rejected. Prefer a real existing
+canonicalization. Exports use owner-only files and reject symlink/reparse paths.
+New files are published by hard link where supported. Otherwise an exclusive
+copy protects existing files but may be visible while being written. Replacing
+a file requires explicit `--overwrite`. Prefer a real existing
 working directory over a symlink such as macOS `/tmp`.
 
 ## Publish and delete

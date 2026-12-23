@@ -152,7 +152,7 @@ def _split_global_flags(argv: list[str]) -> tuple[list[str], list[str]]:
     return hoisted, rest
 
 
-def build_parser(*, legacy_query: bool = False) -> argparse.ArgumentParser:
+def build_parser(*, legacy_query: bool = False, mcp_schemas=None) -> argparse.ArgumentParser:
     # Runtime code and reported version must come from the same source. Using
     # importlib.metadata here can pick up an unrelated older installation when
     # running from a checkout or an Alibaba Cloud CLI bundle.
@@ -200,9 +200,9 @@ def build_parser(*, legacy_query: bool = False) -> argparse.ArgumentParser:
     subparsers = definitions.add_subparsers(dest="command_group", prog=cli_name)
 
     query.register(subparsers)
-    job.register(subparsers)
+    job.register(subparsers, mcp_schemas)
     meta.register(subparsers)
-    knowledge.register(subparsers)
+    knowledge.register(subparsers, mcp_schemas)
     mcp.register(subparsers)
     session.register(subparsers)
     data.register(subparsers)
@@ -537,7 +537,9 @@ def _run(
     original_argv = list(argv) if argv is not None else list(sys.argv[1:])
     globals_argv, command_argv = _split_global_flags(original_argv)
     command_argv, legacy_command = expand_legacy_invocation(command_argv)
-    parser = build_parser(legacy_query=legacy_command == "query")
+    from .mcp_discovery import for_invocation
+    schemas, discovery_client = for_invocation(command_argv, globals_argv, cwd or Path.cwd())
+    parser = build_parser(legacy_query=legacy_command == "query", mcp_schemas=schemas)
     apply_help_visibility(parser, peek_availability(original_argv, cwd=cwd))
     argv_list = globals_argv + command_argv
     preparse_format = _argv_requested_output_format(argv_list)
@@ -631,6 +633,7 @@ def _run(
     if (
         not _auto_login_done
         and command_name not in _AUTO_LOGIN_EXEMPT_COMMANDS
+        and not (command_name == "dataworks.instance.compare" and (args.current_file or args.reference_file))
         and not _is_job_diagnosis_stream(args)
     ):
         try:
@@ -747,7 +750,10 @@ def _run(
         app_kwargs = {
             "cwd": working_dir,
             "config_path": config_path,
-            "load_backend": _should_load_backend(command_name),
+            "load_backend": _should_load_backend(command_name) or (
+                command_name in {"dataworks.instance.trace", "dataworks.instance.compare"}
+                and bool(args.from_job)
+            ),
         }
         if app_kwargs["load_backend"] and getattr(args, "project", None):
             app_kwargs["project_override"] = args.project
@@ -757,10 +763,12 @@ def _run(
             or command_name.startswith("quota.analysis.")
             or command_name == "meta.describe" and (args.stdin or args.file)
             or command_name == "job.list" and (args.stdin or args.file or _job_list_source_flags(args))
-            or command_name == "job.diagnose" and (args.stdin or args.file)
+            or command_name == "job.diagnose" and (args.stdin or args.file or args.logview_url)
         ):
             app_kwargs["require_project"] = False
         app = app_type(**app_kwargs)
+        if discovery_client is not None:
+            app.discovered_mcp_client = discovery_client
         args.handler(app, args, stdout)
         return getattr(args, "_envelope_exit_code", 0)
     except MaxCError as exc:
@@ -899,6 +907,10 @@ def _run(
             _emit_record_format(payload, record_format, stdout)
         else:
             stderr.write(render_error(exc.error_code, exc.message, exc.suggestion) + "\n")
+            if command_name in {"dataworks.instance.compare", "dataworks.instance.trace"} and exc.context:
+                for key in ("action", "region", "sourceCode", "sourceMessage", "requestId"):
+                    if exc.context.get(key):
+                        stderr.write(f"  {key}: {exc.context[key]}\n")
             if getattr(exc, "instance_id", None):
                 stderr.write(f"  Instance ID: {exc.instance_id}\n")
             if getattr(exc, "logview", None):

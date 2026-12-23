@@ -48,7 +48,8 @@ def native_create(self, command, target, project, name):
 
 def native_security(self, command, project, name, **options):
     result = self.backend.native_security(command, project, name, **options)
-    data = {"name": name, **options, "result": result}
+    # An arbitrary command may contain account names or policies. Do not echo its text.
+    data = {"result": result} if command == "auth.execute" else {"name": name, **options, "result": result}
     envelope = Envelope(command=command, status="success", data=data,
                         metadata={"project": project, "backend": "odps"})
     self.log(command, envelope.status, envelope.metadata)

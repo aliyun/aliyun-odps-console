@@ -17,6 +17,7 @@ from ...exceptions import (
 from ...models import JobInfo, QueryResult
 from ...sql.settings import SQL_TIMEZONE_HINT, SettingParser, sql_timezone_from_hint
 from .errors import OdpsNoSuchObject, translate_odps_error
+from .inspection import terminal_outcome
 from .job_details import build_task_summary, classify_failure_reason
 from .query import QueryMixin
 
@@ -534,13 +535,7 @@ class JobMixin(QueryMixin):
                     if terminal_filter:
                         if any(task.status is None for task in tasks.values()):
                             raise FeatureUnavailableError("FE did not return every task state needed for the filter.")
-                        states = {task.status.name for task in tasks.values()}
-                        if "FAILED" in states:
-                            instance_status = "failed"
-                        elif "CANCELLED" in states and states <= {"SUCCESS", "CANCELLED"}:
-                            instance_status = "cancelled"
-                        elif states != {"SUCCESS"}:
-                            raise FeatureUnavailableError("FE did not return a final outcome for every task.")
+                        instance_status = terminal_outcome({task.status.name for task in tasks.values()})
                         if instance_status != status:
                             continue
                 total += 1

@@ -6,7 +6,6 @@ are never copied into a new profile or returned to the caller.
 """
 
 import json
-import re
 from urllib.parse import quote, urlsplit, urlunsplit
 
 import requests
@@ -17,7 +16,27 @@ from ...contracts.semantic import MAX_FILE_BYTES, SemanticError, identifier, nam
 from ...exceptions import MaxCError, ValidationError
 
 
-def _failure(status, code, *, mutation):
+def _failure(status, raw, headers, *, mutation):
+    try:
+        body = json.loads(raw)
+    except (ValueError, UnicodeError):
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+
+    # Catalog ApiError uses a numeric code and a symbolic reason. Other
+    # endpoints use Code / Message instead.
+    code = body.get("Code") or body.get("code")
+    if not isinstance(code, str) or code.isdecimal():
+        code = body.get("reason")
+    if not isinstance(code, str):
+        code = None
+    message = body.get("Message") or body.get("message")
+    request_id = (
+        body.get("RequestId") or body.get("requestId") or body.get("request_id")
+        or headers.get("x-odps-request-id") or headers.get("x-acs-request-id")
+        or headers.get("x-request-id")
+    )
     known = {
         "Unauthorized": "SEMANTIC_AUTHENTICATION_FAILED",
         "SignatureNotMatch": "SEMANTIC_AUTHENTICATION_FAILED",
@@ -41,13 +60,13 @@ def _failure(status, code, *, mutation):
     }.get(status)
     mapped = mapped or ("SEMANTIC_WRITE_UNCERTAIN" if mutation else "SEMANTIC_CONNECTION_ERROR")
     context = {"httpStatus": status}
-    if isinstance(code, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,127}", code):
+    if code:
         context["sourceCode"] = code
-    return SemanticError(
-        mapped,
-        "Catalog semantic operation failed; inspect the object before retrying.",
-        context=context,
-    )
+    if isinstance(request_id, str) and request_id:
+        context["requestId"] = request_id
+    if not isinstance(message, str) or not message:
+        message = "Catalog semantic operation failed; inspect the object before retrying."
+    return SemanticError(mapped, message, context=context)
 
 
 class SemanticMixin:
@@ -148,14 +167,7 @@ class SemanticMixin:
                                 "Catalog response exceeds the 16 MiB limit.",
                             )
                     if not 200 <= status < 300:
-                        code = ""
-                        try:
-                            error = json.loads(raw)
-                            if isinstance(error, dict):
-                                code = error.get("Code") or error.get("code") or ""
-                        except (ValueError, UnicodeError):
-                            pass
-                        raise _failure(status, code, mutation=mutation)
+                        raise _failure(status, raw, response.headers, mutation=mutation)
                     if method == "DELETE":
                         return {
                             "deleted": True,

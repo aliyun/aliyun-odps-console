@@ -12,6 +12,7 @@ from .backends.fe.auth import AuthMixin
 from .backends.fe.errors import translate_odps_error
 from .backends.fe.job import JobMixin
 from .backends.fe.meta import MetaMixin
+from .backends.fe.namespace import SCHEMA_PROPERTY, invalidate_namespace
 from .backends.fe.project import project_operation
 from .backends.fe.query import _write_operation
 from .backends.fe.request import _request_options
@@ -126,12 +127,15 @@ class OdpsBackend(
         if command == "meta.project.enable-schema":
             if options.get("confirm_project") != project:
                 raise ValidationError("--confirm-project must exactly match --project.")
-            key = "odps.schema.model.enabled"
-            current = project_operation(self.client, "meta.project.get", project, key=key)
-            if str(current["value"]).lower() == "true":
-                return {"schemaEnabled": True, "changed": False}
-            source = OperationSources(self).enable_project_schema(project)
-            return {"source": source, "verification": "read_back_required"}
+            current = project_operation(self.client, "meta.project.get", project, key=SCHEMA_PROPERTY)
+            try:
+                if str(current["value"]).lower() == "true":
+                    return {"schemaEnabled": True, "changed": False}
+                source = OperationSources(self).enable_project_schema(project)
+                return {"source": source, "verification": "read_back_required"}
+            finally:
+                # Even a timeout can leave the remote upgrade applied.
+                invalidate_namespace(self, project)
         return project_operation(self.client, command, project, **options)
 
     def native_security(self, command, project, name, **options):

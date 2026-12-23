@@ -147,3 +147,20 @@ def test_semantic_help_examples_parse_with_write_guards(entry, monkeypatch):
                 assert args.yes and args.allow_write
             elif path == "semantic.suggestions.generate":
                 assert args.yes == args.allow_write
+
+
+def test_invalid_file_cannot_produce_an_approval_digest(tmp_path, catalog):
+    path = tmp_path / "draft.json"
+    args = ["semantic", "package"]
+    base = ["sales", "--namespace", "123456"]
+    code, result = invoke(tmp_path, *args, "export", *base, "--output", str(path))
+    assert code == 0, result
+    doc = json.loads(path.read_text())
+    doc["content"]["metricDefinitions"] = [{"name": "revenue", "expr": "amount"}]
+    path.write_text(json.dumps(doc))
+    code, result = invoke(tmp_path, *args, "diff", *base, "--file", str(path))
+    assert code != 0
+    assert result["error"]["code"] == "VALIDATION_ERROR"
+    assert "content.metricDefinitions[0].semanticType" in result["error"]["message"]
+    assert "planDigest" not in json.dumps(result)
+    assert all(call[0] == "GET" for call in catalog.calls)

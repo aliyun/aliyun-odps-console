@@ -12,9 +12,9 @@ from ..exceptions import (
 from .endpoints import validated_host
 from .openapi import SignedOpenAPI
 
-_GET = {"ListProjectsOfMember", "GetTaskInstance", "ListUpstreamTaskInstances", "ListDownstreamTaskInstances"}
-_FORM = {"ListProjects", "ListTasks", "ListTaskInstances"}
-_PUBLIC_2020 = {"GetProject", "GetMetaTableLineage", "GetMetaTableOutput", "GetMetaColumnLineage"}
+_GET = {"ListProjectsOfMember", "GetTaskInstanceLog", "GetTaskInstance", "ListUpstreamTaskInstances", "ListDownstreamTaskInstances"}
+_FORM = {"GetBaselineStatus", "ListProjects", "ListTasks", "ListTaskInstances"}
+_PUBLIC_2020 = {"GetBaseline", "GetBaselineStatus", "GetProject", "GetMetaTableLineage", "GetMetaTableOutput", "GetMetaColumnLineage"}
 _READS = _GET | _FORM | _PUBLIC_2020 | {"ListDataQualityScans", "ListDataQualityScanRuns", "GetDataQualityScanRun"}
 
 

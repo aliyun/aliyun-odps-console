@@ -54,6 +54,7 @@ def respond(handler, path, params, body, traffic):
             "SHOW PACKAGES": {"CreatedPackages": [], "InstalledPackages": []},
         }
         writes = {marker for verb, target, marker in WRITES.values() if target == path and verb == method}
+        writes.add("ADD TABLE fixture_orders TO PACKAGE fixture_share")
         if query in replies or query in writes or query == "ADD USER `ALIYUN$fixture`":
             traffic.append((method, path, query))
             result = json.dumps(replies.get(query, "OK"))

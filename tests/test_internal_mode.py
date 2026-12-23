@@ -305,7 +305,7 @@ def test_manifest_reports_availability_without_dropping_hidden_commands():
     manifest = cli._command_manifest(parser)
     entries = {entry["command"]: entry for entry in manifest["commands"]}
 
-    assert len(entries) == 236
+    assert len(entries) == 239
     assert manifest["availability"]["mode"] == "internal"
     assert manifest["availability"]["hidden_commands"] == sorted(
         manifest["availability"]["hidden_commands"]
@@ -316,6 +316,8 @@ def test_manifest_reports_availability_without_dropping_hidden_commands():
         "reachable": False,
         "listed_in_help": False,
     }
+    assert entries["dataworks.instance.compare"]["availability"]["reachable"] is True  # offline files
+    assert entries["dataworks.instance.trace"]["availability"]["reachable"] is False
     assert entries["data.preview"]["availability"]["reachable"] is True
     assert entries["data.preview"]["availability"]["listed_in_help"] is True
 

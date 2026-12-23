@@ -162,6 +162,9 @@ def data_commands(cli):
 
 
 def windowed_job_list(cli):
+    no_child = cli.process("job.list", ["job", "list", "--parent", "root", "--json"])
+    cli.expect("job.list", no_child.returncode == 1 and "VALIDATION_ERROR" in no_child.stdout,
+               "A parent-only filter must not broaden the job list")
     args = ("--project", PROJECT, "--start", JOB_WINDOW[0], "--end", JOB_WINDOW[1], "--limit", "50")
     result = cli.call("job.list", *args, keys=("runs", "provenance"))
     cli.expect("job.list", result.get("provenance", {}).get("action") == "ListInstances"
@@ -324,7 +327,7 @@ def remote_commands(cli):
     cli.call("semantic.package.delete", name, "--expected-spec-id", "fixture_spec", "--yes", "--allow-write", *namespace)
 
 
-def native_commands(cli):
+def native_commands(cli, fe_traffic):
     project = ("--project", PROJECT)
     role = ("fixture", *project)
     account = ("--principal", "ALIYUN$fixture")
@@ -339,6 +342,15 @@ def native_commands(cli):
     cli.call("permission.role.members.remove", *role, *account, "--allow-write")
     cli.call("permission.role.acl.grant", *role, *table, "--privilege", "select", "--allow-write")
     cli.call("permission.role.acl.revoke", *role, *table, "--privilege", "select", "--allow-write")
+    security = "ADD TABLE fixture_orders TO PACKAGE fixture_share"
+    receipt = ("POST", f"/projects/{PROJECT}/authorization", security)
+    before = fe_traffic.count(receipt)
+    denied = cli.process("permission.execute", ["permission", "execute", *project, "--command", security, "--json"])
+    cli.expect("permission.execute", denied.returncode == 2 and "WRITE_OPT_IN_REQUIRED" in denied.stdout
+               and fe_traffic.count(receipt) == before, "Missing write opt-in did not stop the security command")
+    cli.call("permission.execute", *project, "--command", security + ";", "--allow-write", keys=("result",))
+    cli.expect("permission.execute", fe_traffic.count(receipt) == before + 1,
+               "The original Package command must reach the exact project authorization API once")
     cli.call("permission.package.get", *role)
     cli.call("permission.package.add-object", *role, *table, "--object-type", "table",
              "--privilege", "select", "--allow-write")
@@ -454,7 +466,7 @@ def acceptance(executable, root, upstream, expected_version, baseline=None):
         job_id = job_commands(cli)
         legacy_commands(cli, job_id)
         remote_commands(cli)
-        native_commands(cli)
+        native_commands(cli, fe_traffic)
         control_plane_commands(cli, proxy, pop_traffic, fe_traffic)
         missing = advertised - cli.attempted
         unexpected = cli.attempted - advertised

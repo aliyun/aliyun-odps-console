@@ -6,6 +6,7 @@ from typing import Any, Callable
 
 from ..backends.fe.errors import translate_odps_error
 from ..backends.fe.job_details import build_task_summary, classify_failure_reason
+from ..contracts.mcp_inputs import JOB, SNAPSHOT, validate
 from ..contracts.pagination import decode_cursor, encode_cursor
 from ..contracts.values import now_utc_iso
 from ..exceptions import (
@@ -799,6 +800,7 @@ def job_diagnose_stream(
     *,
     project: 'str | None' = None,
     on_progress: 'Callable[[dict[str, Any]], None]',
+    options=None, input_schema=None,
 ) -> 'Envelope':
     """Run Gateway diagnosis for the resolved instance and forward its progress."""
     resolved = self._resolve_remote_job_id(job_id, project=project)
@@ -816,10 +818,18 @@ def job_diagnose_stream(
         task_name = session.get("session_task_name")
         if task_name:
             arguments["task_name"] = task_name
+    schema = input_schema or SNAPSHOT[JOB]
+    for key in ("instance_id", "project", "task_name", "subquery_id"):
+        if key in arguments and key in (options or {}) and arguments[key] != options[key]:
+            raise ValidationError(f"Conflicting {key} for the resolved job.")
+    arguments.update(options or {})
+    if "region" not in schema["properties"]:
+        arguments.pop("region", None)
+    validate(schema, arguments, allow_write=True)
     return self._gateway_job_diagnosis(arguments, resolved.external_job_id, on_progress=on_progress)
 
 
-def job_diagnose_request(self, request, *, diagnosis_id=None, on_progress=None):
+def job_diagnose_request(self, request, *, diagnosis_id=None, on_progress=None, input_schema=None):
     """Preserve the caller's question and exact job references for Gateway diagnosis."""
     from ..workflows.operations import fields, path_id, short_name, source_id
 
@@ -854,14 +864,19 @@ def job_diagnose_request(self, request, *, diagnosis_id=None, on_progress=None):
         return envelope
 
     reference_keys = ("instance_id", "logview_url", "project", "schema", "region", "task_name", "subquery_id")
-    fields(request, (*reference_keys, "question", "constraints", "focus", "reference_job", "related_jobs",
-                     "history_window_days", "depth"))
+    schema = input_schema or SNAPSHOT[JOB]
+    fields(request, tuple(schema["properties"]))
+    arguments = dict(request)
+    if self.config.default_region and "region" in schema["properties"]:
+        arguments.setdefault("region", self.config.default_region)
+    validate(schema, arguments, allow_write=True)
 
     def check_reference(value):
         fields(value, reference_keys)
         if ("instance_id" in value) == ("logview_url" in value):
             raise ValidationError("Use exactly one instance ID or Logview URL per reference.")
-        short_name(value.get("project"))
+        if "project" in value or "instance_id" in value:
+            short_name(value.get("project"))
         for key in ("instance_id", "task_name", "subquery_id"):
             if key in value:
                 source_id(value[key])
@@ -883,22 +898,8 @@ def job_diagnose_request(self, request, *, diagnosis_id=None, on_progress=None):
         raise ValidationError("Supply at most three exact related job references.")
     for job in related:
         check_reference(job)
-    question = request.get("question")
-    if not isinstance(question, str) or not question.strip() or len(question) > 4096:
-        raise ValidationError("Supply the caller's original diagnosis question.")
-    window = request.get("history_window_days", 7)
-    if type(window) is not int or not 1 <= window <= 30 or request.get("depth", "standard") not in ("standard", "deep"):
-        raise ValidationError("Use a supported diagnosis depth and a 1–30 day history window.")
-    constraints = request.get("constraints", [])
-    if not isinstance(constraints, list) or len(constraints) > 16 or any(
-        not isinstance(value, str) or not value.strip() or len(value) > 1024 for value in constraints
-    ):
-        raise ValidationError("Use up to sixteen bounded constraints.")
-    if "focus" in request and not isinstance(request["focus"], dict):
-        raise ValidationError("Diagnosis focus must be a JSON object.")
-    arguments = dict(request)
-    if self.config.default_region and "region" not in arguments:
-        arguments["region"] = self.config.default_region
+    if "question" in request and not str(request["question"]).strip():
+        raise ValidationError("Supply a nonempty diagnosis question.")
     return self._gateway_job_diagnosis(arguments, request.get("instance_id"), on_progress=on_progress)
 
 
@@ -930,7 +931,9 @@ def _gateway_job_diagnosis(self, arguments, job_id, *, on_progress):
             "The MCP Gateway returned an invalid diagnosis response.", recoverable=False,
         )
 
-    metadata = {"project": arguments["project"], "backend": "mcp"}
+    metadata = {"backend": "mcp"}
+    if "project" in arguments:
+        metadata["project"] = arguments["project"]
     if job_id:
         metadata["job_id"] = job_id
     if gateway.get("request_id"):

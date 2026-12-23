@@ -31,6 +31,8 @@ def http_catalog(monkeypatch):
             self.send_response(state["status"])
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(raw)))
+            if "request_id" in state:
+                self.send_header("x-odps-request-id", state["request_id"])
             if "location" in state:
                 self.send_header("Location", state["location"])
             self.end_headers()
@@ -84,14 +86,14 @@ def test_patch_keeps_empty_arrays_and_exact_cas(http_catalog):
 
 
 @pytest.mark.parametrize("method", ["POST", "PATCH", "DELETE"])
-def test_uncertain_writes_are_sent_once_and_errors_redacted(http_catalog, method):
+def test_uncertain_writes_are_sent_once_and_preserve_catalog_message(http_catalog, method):
     backend, state = http_catalog
-    state.update(status=503, response={"Code": "InternalServerError", "Message": "fixture-secret signed headers and customer data"})
+    state.update(status=503, response={"Code": "InternalServerError", "Message": "Service unavailable. Retry later."})
     with pytest.raises(SemanticError) as exc:
         backend.semantic_request("123456", method, "sales", suffix=":publish" if method == "POST" else "")
     assert len(state["calls"]) == 1
     assert exc.value.error_code == "SEMANTIC_WRITE_UNCERTAIN"
-    assert "fixture-secret" not in str(exc.value.to_payload().to_dict())
+    assert exc.value.to_payload().to_dict()["message"] == state["response"]["Message"]
 
 
 def test_redirect_does_not_forward_signed_request(http_catalog):
@@ -105,7 +107,7 @@ def test_redirect_does_not_forward_signed_request(http_catalog):
 @pytest.mark.parametrize("status,code,expected", [(401, "Unauthorized", "SEMANTIC_AUTHENTICATION_FAILED"), (403, "SignatureNotMatch", "SEMANTIC_AUTHENTICATION_FAILED"), (409, "RevisionConflict", "SEMANTIC_REVISION_CONFLICT"), (409, "AlreadyExists", "SEMANTIC_ALREADY_EXISTS"), (403, "NoPermission", "SEMANTIC_PERMISSION_DENIED"), (404, "NotFound", "SEMANTIC_NOT_FOUND"), (400, "InvalidArgument", "VALIDATION_ERROR")])
 def test_business_failures_have_stable_codes(http_catalog, status, code, expected):
     backend, state = http_catalog
-    state.update(status=status, response={"Code": code, "Message": "do not echo"})
+    state.update(status=status, response={"Code": code, "Message": "Catalog error detail"})
     with pytest.raises(SemanticError) as exc:
         backend.semantic_request("123456", "GET", "sales")
     assert exc.value.error_code == expected
@@ -139,3 +141,34 @@ def test_signature_uses_once_decoded_query_values(http_catalog, token, sts):
     canonical = rest.account._build_canonical_str(urlsplit(url), request)
     region = rest.region_name if options.enable_v4_sign else None
     assert headers["Authorization"] == rest.account.calc_auth_str(canonical, region)
+
+
+@pytest.mark.parametrize("numeric", [True, False])
+def test_catalog_message_and_request_id_survive_error_envelope(http_catalog, numeric, monkeypatch):
+    monkeypatch.setenv("MAXC_CLI_NAME", "aliyun maxc")
+    backend, state = http_catalog
+    msg = "  dimension.expr is required\n请检查维度表达式。maxc semantic package diff  "
+    state.update(status=400, request_id="header-id", response=(
+        {"code": 400, "reason": "InvalidArgument", "message": msg} if numeric else
+        {"Code": "InvalidArgument", "Message": msg, "RequestId": "body-id"}
+    ))
+    with pytest.raises(SemanticError) as exc:
+        backend.semantic_request("123456", "PATCH", "sales", body={})
+    output = exc.value.to_payload().to_dict()
+    assert output["code"] == "VALIDATION_ERROR"
+    assert output["message"] == msg
+    assert output["context"] == {
+        "httpStatus": 400, "sourceCode": "InvalidArgument",
+        "requestId": "header-id" if numeric else "body-id",
+    }
+    assert len(state["calls"]) == 1
+
+
+@pytest.mark.parametrize("raw", [b"", b"[]", b'{"code":{},"message":false}'])
+def test_missing_business_message_keeps_fallback(http_catalog, raw):
+    backend, state = http_catalog
+    state.update(status=400, raw=raw)
+    with pytest.raises(SemanticError) as exc:
+        backend.semantic_request("123456", "GET", "sales")
+    assert exc.value.error_code == "VALIDATION_ERROR"
+    assert str(exc.value).startswith("Catalog semantic operation failed")

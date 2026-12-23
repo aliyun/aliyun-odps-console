@@ -13,11 +13,9 @@ from ...contracts.partitions import (
     partition_spec_text,
 )
 from ...contracts.values import _dt_to_iso, record_to_dict
-from ...exceptions import (
-    TwoTierNamespaceError,
-    ValidationError,
-)
+from ...exceptions import ValidationError
 from .errors import translate_odps_error
+from .namespace import namespace_model, remember_namespace, two_tier_error
 
 
 class MetaMixin:
@@ -575,6 +573,9 @@ class MetaMixin:
             List of schema info dicts.
         """
         target_project = project or self.project
+        model = namespace_model(self, target_project)
+        if model == "2-tier":
+            raise two_tier_error(target_project)
         schemas: list[dict[str, Any]] = []
         try:
             for schema in self.client.list_schemas(project=target_project):
@@ -590,15 +591,12 @@ class MetaMixin:
                 "does not use the 3-tier namespace model",
                 "invalid database operations on two-tier model",
             )):
-                raise TwoTierNamespaceError(
-                    f"Project '{target_project}' does not use the 3-tier "
-                    f"namespace model, so it has no schemas.",
-                    suggestion=(
-                        "Use `maxc meta list-tables` instead. Schemas only "
-                        "exist on projects with 3-tier mode enabled."
-                    ),
-                ) from exc
+                if getattr(exc, "code", None) == "ODPS-0110061":
+                    remember_namespace(self, target_project, "2-tier")
+                raise two_tier_error(target_project) from exc
             raise translate_odps_error(exc, "list_schemas") from exc
+        if model is None:
+            remember_namespace(self, target_project, "3-tier")
         return sorted(schemas, key=lambda item: item["name"])
 
     def get_project_info(self, project_name: 'str | None' = None) -> 'dict[str, Any]':
