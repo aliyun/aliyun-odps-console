@@ -13,6 +13,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from release_e2e.fe_ops import SCHEMA_PROJECT
 from release_e2e.pop import control_plane_commands, pop_proxy
 from release_e2e.services import JOB_WINDOW, JOB_WINDOW_OUTCOMES, PROJECT, emulator, fixtures
 from release_e2e.upgrade import isolated_env, require
@@ -107,7 +108,6 @@ def data_commands(cli):
 
     for command, argv, key in (
         ("project.list", [], "projects"),
-        ("catalog.schema.list", [], "schemas"),
         ("catalog.table.list", [], "tables"),
         ("catalog.function.list", [], "functions"),
         ("catalog.function.describe", ["fixture_fn"], "function"),
@@ -117,6 +117,11 @@ def data_commands(cli):
         ("catalog.table.freshness", ["events"], "freshness"),
     ):
         cli.call(command, *argv, keys=(key,))
+
+    for project, model, expected in ((PROJECT, "2-tier", []), (SCHEMA_PROJECT, "3-tier", [{"name": "default"}])):
+        data = cli.call("catalog.schema.list", "--project", project, keys=("schemas", "namespace_model"))
+        cli.expect("catalog.schema.list", data.get("namespace_model") == model and data.get("schemas") == expected,
+                   f"Incorrect schema listing for {model} project")
 
     for command, section in (("catalog.table.describe", "structure"), ("catalog.table.freshness", "freshness")):
         batch = cli.call(command, "--project", PROJECT, "--table", "demo", "--table", "events",
@@ -400,6 +405,7 @@ def legacy_commands(cli, job_id):
         ("catalog.partition.latest", "meta latest-partition", ["events"], "meta latest-partition", "partition", None),
         ("catalog.partition.list", "meta partitions", ["events"], "meta partitions", "partitions", None),
         ("catalog.schema.list", "meta list-schemas", [], "meta list-schemas", "schemas", None),
+        ("catalog.schema.list", "meta list-schemas", ["--project", SCHEMA_PROJECT], "meta list-schemas", "schemas", None),
         ("catalog.table.list", "meta list-tables", ["--limit", "1"], "meta list-tables", "tables", None),
         ("catalog.table.search", "meta search", ["demo", "--limit", "1"], "meta search", "search", None),
         ("catalog.column.search", "meta search-columns", ["id"], "meta search-columns", "search", None),
@@ -420,7 +426,11 @@ def legacy_commands(cli, job_id):
         cli.expect(current, result.returncode == 0 and payload.get("status") in statuses,
                    f"Legacy invocation {legacy} failed")
         cli.expect(current, payload.get("command") == command, f"Legacy envelope command changed for {command}")
-        if field == "rows":
+        if field == "schemas":
+            model, expected = ("3-tier", [{"name": "default"}]) if arguments else ("2-tier", [])
+            cli.expect(current, data.get("namespace_model") == model and data.get("schemas") == expected,
+                       f"Incorrect legacy schema listing for {model} project")
+        elif field == "rows":
             cli.expect(current, (data.get("result") or {}).get("rows") == [{"e2e_value": 7}],
                        "Legacy query did not return the expected row")
         else:
