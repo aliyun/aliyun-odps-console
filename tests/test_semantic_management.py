@@ -409,7 +409,10 @@ def test_export_without_hard_links(tmp_path, monkeypatch):
     assert json.loads(raw) == {"name": "销售"}
     assert result["bytes"] == len(raw)
     assert result["sha256"] == hashlib.sha256(raw).hexdigest()
-    assert target.stat().st_mode & 0o777 == 0o600
+    if os.name == "posix":
+        assert target.stat().st_mode & 0o777 == 0o600
+    else:
+        assert os.access(target, os.R_OK | os.W_OK)
     assert list(tmp_path.iterdir()) == [target]
 
 

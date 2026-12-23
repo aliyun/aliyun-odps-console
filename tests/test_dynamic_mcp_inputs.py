@@ -23,6 +23,7 @@ pytestmark = pytest.mark.unit
 def gateway(tmp_path, monkeypatch):
     clear_odps_env(monkeypatch)
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # Path.home() on Windows
     config = tmp_path / "test.yaml"
     config.write_text(
         "default_project: demo\ndefault_region: cn-hangzhou\nmcp:\n  enabled: true\n"

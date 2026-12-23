@@ -284,10 +284,10 @@ def test_offline_subprocess_and_no_overwrite(tmp_path):
     result = cli(tmp_path, *args)
     assert not result["metadata"]["network_used"]
     assert result["data"]["combined_net_saving_sec"] == 240
-    assert result == json.loads((tmp_path / "report/comparison.json").read_text())
+    assert result == json.loads((tmp_path / "report/comparison.json").read_text(encoding="utf-8"))
     tree = ElementTree.parse(tmp_path / "report/timeline.svg")
     assert tree.getroot().attrib["role"] == "img" and "<demo>" in "".join(tree.getroot().itertext())
-    report = (tmp_path / "report/report.md").read_text()
+    report = (tmp_path / "report/report.md").read_text(encoding="utf-8")
     assert "关键路径" in report and "## 节点组合试算" in report
     assert report.index("智能基线已停用") < report.index("各节点耗时")
     assert "<demo>" not in report and "&lt;demo&gt;" in report
@@ -432,9 +432,9 @@ def test_actual_sla_survives_offline_replay(tmp_path, status, delta):
     args = ["dataworks", "instance", "compare", "--current-file", "now", "--reference-file", "ref"]
     result = cli(tmp_path, *args, "--report-dir", "evidence", "--json")
     assert result["data"]["sla"] == sla and not result["metadata"]["network_used"]
-    assert ("已破线" if delta > 0 else "按时完成") in (tmp_path / "evidence/report.md").read_text()
-    assert "当期承诺" in (tmp_path / "evidence/timeline.svg").read_text()
-    d = json.loads((tmp_path / "now").read_text())
+    assert ("已破线" if delta > 0 else "按时完成") in (tmp_path / "evidence/report.md").read_text(encoding="utf-8")
+    assert "当期承诺" in (tmp_path / "evidence/timeline.svg").read_text(encoding="utf-8")
+    d = json.loads((tmp_path / "now").read_text(encoding="utf-8"))
     d["data"]["sla"]["evidence"]["dw_instance_id"] = "777"
     (tmp_path / "now").write_text(json.dumps(d))
     assert cli(tmp_path, *args, "--json", code=1)["error"]["code"] == "VALIDATION_ERROR"
