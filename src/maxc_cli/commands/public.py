@@ -100,10 +100,11 @@ def organize_commands(parser, original, *, legacy_query=False):
                 sample = "\n".join(sample)
             target.epilog = "Example\n  " + sample.replace("\n", "\n  ")
         if path.startswith("query."):
-            target.description = "Supply one SQL statement inline, via --file or via --stdin. Choose exactly one."
+            unit = "a SQL statement or script" if path in {"query.run", "query.submit", "query.cost"} else "one SQL statement"
+            target.description = f"Supply {unit} inline, via --file or via --stdin. Choose exactly one."
             if path in {"query.run", "query.submit"}:
                 target.description += (
-                    " With authorization for the exact write, add --force --allow-write. "
+                    " For writes, authorize the entire SQL including leading SETs and all targets, then add --force --allow-write. "
                     "Choose one of --mcqa (v1), --maxqa (v2) or --no-mcqa. --quota is for v2."
                 )
             if path == "query.run":
@@ -128,7 +129,7 @@ def _arrange_inputs(parser, path, handler):
     if ((contract and contract.write_opt_in is True) or (security and security[1])
             or path in {"project.enable-schema", "job.cancel", "semantic.annotation.set", "semantic.annotation.clear"}):
         parser._option_string_actions["--allow-write"].business_required = True
-    elif (handler is _handle_ops or parser.get_default("command_views")) and path != "storage.estimate":
+    elif path == "job.rules" or ((handler is _handle_ops or parser.get_default("command_views")) and path != "storage.estimate"):
         parser._option_string_actions["--allow-write"].help = argparse.SUPPRESS
     if handler is _handle_ops_write:
         inputs = {"request_file", "request_json"}

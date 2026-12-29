@@ -14,7 +14,7 @@ from odps.models.tasks import SQLCostTask, SQLTask
 from odps.rest import RestClient
 
 from maxc_cli.backends.fe.query import QueryMixin
-from maxc_cli.exceptions import BackendConnectionError
+from maxc_cli.exceptions import BackendConnectionError, ValidationError
 
 pytestmark = pytest.mark.unit
 
@@ -58,6 +58,31 @@ def captured_backend(monkeypatch):
             extra_metadata={},
         )
         yield backend, tasks
+
+
+@pytest.mark.parametrize("script, force", [
+    ("@rows := SELECT 'a;b' AS v; SELECT * FROM @rows;", False),
+    ("CREATE TABLE dest (v STRING); INSERT OVERWRITE TABLE dest SELECT 'a;b';", True),
+])
+def test_cost_and_execution_each_receive_the_whole_script_once(captured_backend, script, force):
+    backend, tasks = captured_backend
+    sql = "SET odps.namespace.schema=true; SET odps.default.schema=analytics; " + script
+    backend.estimate_query_cost(sql, project="test_project", force=force)
+    backend.submit_query(sql, project="test_project", force=force)
+    assert [query.strip() for query, _ in tasks] == [script, script]
+    for _, settings in tasks:
+        assert settings["odps.sql.submit.mode"] == "script"
+        assert settings["odps.default.schema"] == "analytics"
+
+
+def test_explain_prefix_must_never_leave_a_second_statement_unchecked(captured_backend):
+    backend, tasks = captured_backend
+    sql = "SELECT 1; DROP TABLE dest"
+    with pytest.raises(ValidationError):
+        backend.validate_query(sql, project="test_project")
+    with pytest.raises(ValidationError):
+        backend.explain_query(sql, project="test_project", force=True)
+    assert not tasks
 
 
 def test_explicit_two_tier_mode_is_used_for_both_cost_and_submission(captured_backend):

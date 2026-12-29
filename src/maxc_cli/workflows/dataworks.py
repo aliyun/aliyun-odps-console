@@ -4,7 +4,7 @@ import re
 from datetime import date, datetime, timedelta, timezone
 
 from ..auth.providers import resolve_auth_connection
-from ..backends.dataworks import DataWorksOpenAPI
+from ..backends.dataworks import DataWorksOpenAPI, check_output
 from ..contracts.dataworks import DataWorksQuery
 from ..contracts.pagination import source_cursor, source_token
 from ..exceptions import BackendConnectionError, ValidationError
@@ -13,7 +13,7 @@ from ..models import AgentHints, Envelope
 _IDENTIFIER = r"[A-Za-z_][A-Za-z0-9_-]{0,254}"
 
 
-def _table_guid(app, table, project, guid, default_project):
+def table_guid(app, table, project, guid, default_project, *, command):
     if guid is not None:
         if table is not None or project is not None:
             raise ValidationError("Use --table-guid alone or a table name with its project.")
@@ -22,8 +22,11 @@ def _table_guid(app, table, project, guid, default_project):
         return guid
     if not table:
         raise ValidationError("Supply a table name or --table-guid.")
-    project = project if project is not None else default_project
     parts = table.split(".")
+    if project is None:
+        # DataWorks accepts project.table. Preserve the catalog alias's default-project guard.
+        qualified = len(parts) == 2 and command.startswith("dataworks.table.")
+        project = parts[0] if qualified else default_project
     if (not re.fullmatch(_IDENTIFIER, project or "") or not re.fullmatch(_IDENTIFIER, parts[-1])
             or len(parts) > 2 or (len(parts) == 2 and parts[0] != project)
             or app.config.default_schema not in (None, "", "default")):
@@ -34,11 +37,13 @@ def _table_guid(app, table, project, guid, default_project):
     return f"odps.{project}.{parts[-1]}"
 
 
-def _page(app, action, params, *, table, project, guid, limit, cursor):
+def _page(app, command, action, params, *, table, project, guid, limit, cursor):
     if not 1 <= limit <= 100:
         raise ValidationError("Use --limit between 1 and 100.")
     connection = resolve_auth_connection(app.config, cache=app._lazy_cache, require_project=False)
-    guid = _table_guid(app, table, project, guid, app.config.default_project or connection.project)
+    guid = table_guid(
+        app, table, project, guid, app.config.default_project or connection.project, command=command
+    )
     api = DataWorksOpenAPI(connection, internal=app.config.mode == "internal")
     query = {"TableGuid": guid, "PageSize": limit, **params}
     scope = {"action": action, "version": api.version, "host": api.endpoint, "region": api.region, **query}
@@ -68,8 +73,8 @@ def _emit(app, command, data, source, warnings):
     return envelope
 
 
-def table_lineage(self, *, direction, **options):
-    query, scope, data, source = _page(self, "GetMetaTableLineage", {"Direction": direction}, **options)
+def table_lineage(self, *, direction, command="meta.lineage", **options):
+    query, scope, data, source = _page(self, command, "GetMetaTableLineage", {"Direction": direction}, **options)
     tables = []
     for row in data["DataEntityList"]:
         if not isinstance(row.get("TableGuid"), str) or not row["TableGuid"].strip():
@@ -90,10 +95,10 @@ def table_lineage(self, *, direction, **options):
             cursor = None
             warnings.append("DataWorks reports more relationships without a usable continuation. Results are partial.")
     page = {"limit": query["PageSize"], "has_more": more, "next_cursor": cursor}
-    return _result(self, "meta.lineage", query, source, {"direction": direction, "tables": tables}, page, warnings)
+    return _result(self, command, query, source, {"direction": direction, "tables": tables}, page, warnings)
 
 
-def table_outputs(self, *, start, end, task_id, **options):
+def table_outputs(self, *, start, end, task_id, command="meta.outputs", **options):
     try:
         if not all(date.fromisoformat(value).isoformat() == value for value in (start, end)) or start > end:
             raise ValueError
@@ -104,16 +109,14 @@ def table_outputs(self, *, start, end, task_id, **options):
         if not task_id.strip() or task_id.strip() != task_id:
             raise ValidationError("Use an exact DataWorks --task-id.")
         params["TaskId"] = task_id
-    query, scope, data, source = _page(self, "GetMetaTableOutput", params, **options)
+    query, scope, data, source = _page(self, command, "GetMetaTableOutput", params, **options)
     page, limit = query["PageNumber"], query["PageSize"]
     if (type(data.get("PageNumber")) is not int or type(data.get("PageSize")) is not int
             or data["PageNumber"] != page or data["PageSize"] != limit):
         raise BackendConnectionError("DataWorks returned a different output page or size.", context=source)
     outputs = []
     for row in data["DataEntityList"]:
-        if (row.get("TableGuid") != query["TableGuid"] or not row.get("TaskId")
-                or (task_id is not None and str(row["TaskId"]) != task_id)):
-            raise BackendConnectionError("DataWorks output did not match the requested table or task.", context=source)
+        check_output(row, query, source, internal=self.config.mode == "internal")
         outputs.append({"dw_project_id": row.get("ProjectId"), "dw_task_id": str(row["TaskId"]),
                         "dw_task_instance_id": row.get("TaskInstanceId"), "start_time": row.get("StartTime"),
                         "end_time": row.get("EndTime"), "wait_time": row.get("WaitTime")})
@@ -132,7 +135,7 @@ def table_outputs(self, *, start, end, task_id, **options):
             cursor = source_cursor(str(page + 1), scope)
     pagination = {"page": page, "limit": limit, "total": total, "has_more": more, "next_cursor": cursor}
     content = {"start_date": start, "end_date": end, "outputs": outputs}
-    return _result(self, "meta.outputs", query, source, content, pagination, warnings)
+    return _result(self, command, query, source, content, pagination, warnings)
 
 
 def _bizdate(value):
@@ -159,7 +162,7 @@ def _operation(command, opts, internal):
         return "ListProjects", {}, "workspaces"
     if command == "dataworks.workspace.get":
         return "GetProject", {"ProjectId": opts.workspace_id}, "workspace"
-    if command == "dataworks.column-lineage":
+    if command in ("dataworks.column-lineage", "dataworks.column.lineage"):
         if not re.fullmatch(r"odps(?:\.[^\s./?#]{1,255}){3,4}", opts.column_guid or ""):
             raise ValidationError("Supply the exact ODPS --column-guid from DataWorks.")
         return "GetMetaColumnLineage", {"ColumnGuid": opts.column_guid, "Direction": opts.direction}, "columns"
@@ -235,4 +238,13 @@ def dataworks_read(self, command, opts: DataWorksQuery):
         data[key] = records
     else:
         data[key] = api.detail(payload, source, request)
+    if key in ("instance", "instances"):
+        rows = [data[key]] if key == "instance" else data[key]
+        expired = [str(r["instance_id"]) for r in rows if r.get("trigger_recurrence") == "RealtimeDeprecated"]
+        if expired:
+            warnings.append(
+                "RealtimeDeprecated: expired instances skip execution even with Success status "
+                f"({', '.join(expired)}). For same-day execution schedule more than 10 minutes "
+                "after production publication. Check logs before considering a backfill."
+            )
     return _emit(self, command, data, source, warnings)

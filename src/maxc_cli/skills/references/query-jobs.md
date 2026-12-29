@@ -35,10 +35,10 @@ For execution use `query` (not `sql`); `--wait 0` submits without waiting. Use `
 
 ## Diagnostic evidence
 
-Start with `job diagnose` and the returned task name. `job task detail` exposes operator detail; `job task summary` may report `available=false`. A session-wide SQLRT summary does not describe an individual subquery. For one worker, use `job worker list` then its returned `log_id` for `job worker log`. A limited log is not evidence of completeness. Redact signed URLs and sensitive log contents.
+Start with `job status` and the original task error. `job task detail` exposes operator detail; `job task summary` may report `available=false`. A session-wide SQLRT summary does not describe an individual subquery. For one worker, use `job worker list` then its returned `log_id` for `job worker log`. A limited log is not evidence of completeness. Redact signed URLs and sensitive log contents.
 
 ```bash
-{{cli}} job diagnose "$JOB_ID" --project "$PROJECT" --user-agent "$UA" --json
+{{cli}} job status "$JOB_ID" --project "$PROJECT" --user-agent "$UA" --json
 {{cli}} job worker list "$JOB_ID" --task-name "$TASK" --project "$PROJECT" --user-agent "$UA" --json
 {{cli}} job worker log "$JOB_ID" "$LOG_ID" --size 4096 --project "$PROJECT" --user-agent "$UA" --json
 ```
@@ -54,12 +54,20 @@ result and any missing evidence.
 ```
 
 
+For a native SQL rule check, keep the original project and instance. Read stored
+rules with `job evidence --sections rules`. Use the start option for a fresh check.
+This evaluates the existing job without submitting SQL or asking a model.
+
+```bash
+{{cli}} job rules "$JOB_ID" --project "$PROJECT" --start --user-agent "$UA" --json
+```
+
 For a pending native-rules receipt, use the read action in
 `agent_hints.actions` to continue the diagnosis. If it has a `user_agent`
 placeholder, fill it with this session's User-Agent. The receipt also includes
-`data.diagnosis.diagnosisId` and the original project, job ID and region. Keep
+`data.diagnosisId` and the original project, job ID and region. Keep
 those values together and use the same MaxC connection.
 
 ```bash
-{{cli}} job diagnose "$JOB_ID" --project "$PROJECT" --diagnosis-id "$DIAGNOSIS_ID" --user-agent "$UA" --json
+{{cli}} job rules "$JOB_ID" --project "$PROJECT" --diagnosis-id "$DIAGNOSIS_ID" --user-agent "$UA" --json
 ```

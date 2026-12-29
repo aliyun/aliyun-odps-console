@@ -829,39 +829,47 @@ def job_diagnose_stream(
     return self._gateway_job_diagnosis(arguments, resolved.external_job_id, on_progress=on_progress)
 
 
+def job_rules(self, request, *, diagnosis_id=None, on_progress=None, command="job.rules"):
+    """Run or resume one TopConsole rule check without Gateway routing."""
+    from ..workflows.job_diagnosis import run_native_job_diagnosis
+    from ..workflows.operation_sources import OperationSources
+    from ..workflows.operations import fields, path_id, short_name
+
+    fields(request, ("project", "instance_id", "region", "source"))
+    project = short_name(request.get("project"))
+    instance = path_id(request.get("instance_id"))
+    if self.backend is None:
+        raise FeatureUnavailableError("Configure MaxCompute before requesting a native diagnosis.")
+    api = OperationSources(self.backend)
+    if request.get("region", api.region) != api.region:
+        raise ValidationError("The native diagnosis region must match the configured OpenAPI region.")
+    target = {"project": project, "instanceId": instance, "region": api.region}
+    try:
+        envelope = run_native_job_diagnosis(api, target, diagnosis_id=diagnosis_id, on_progress=on_progress,
+                                            command=command)
+    except MaxCError as exc:
+        context = exc.context or {}
+        request_id = context.get("requestId")
+        accepted_id = context.get("diagnosisId")
+        if not accepted_id and (exc.recoverable or not isinstance(request_id, str) or not request_id):
+            raise
+        envelope = Envelope(
+            command=command, status="failure", error=exc.to_payload(),
+            data=({key: context[key] for key in ("diagnosisId", "target", "triggerProvenance")
+                   if key in context} if accepted_id else {}),
+            metadata={"backend": "topconsole", "project": project, "job_id": instance, "request_id": request_id},
+        )
+    self.log(envelope.command, envelope.status, envelope.metadata,
+             error={"code": envelope.error.code} if envelope.error else None)
+    return envelope
+
+
 def job_diagnose_request(self, request, *, diagnosis_id=None, on_progress=None, input_schema=None):
     """Preserve the caller's question and exact job references for Gateway diagnosis."""
-    from ..workflows.operations import fields, path_id, short_name, source_id
+    from ..workflows.operations import fields, short_name, source_id
 
     if isinstance(request, dict) and request.get("source") == "native_rules":
-        from ..workflows.job_diagnosis import run_native_job_diagnosis
-        from ..workflows.operation_sources import OperationSources
-
-        fields(request, ("project", "instance_id", "region", "source"))
-        project = short_name(request.get("project"))
-        instance = path_id(request.get("instance_id"))
-        if self.backend is None:
-            raise FeatureUnavailableError("Configure MaxCompute before requesting a native diagnosis.")
-        api = OperationSources(self.backend)
-        if request.get("region", api.region) != api.region:
-            raise ValidationError("The native diagnosis region must match the configured OpenAPI region.")
-        target = {"project": project, "instanceId": instance, "region": api.region}
-        try:
-            envelope = run_native_job_diagnosis(api, target, diagnosis_id=diagnosis_id, on_progress=on_progress)
-        except MaxCError as exc:
-            context = exc.context or {}
-            request_id = context.get("requestId")
-            accepted_id = context.get("diagnosisId")
-            if not accepted_id and (exc.recoverable or not isinstance(request_id, str) or not request_id):
-                raise
-            envelope = Envelope(
-                command="job.diagnose", status="failure", error=exc.to_payload(),
-                data={"diagnosisId": accepted_id, "target": target} if accepted_id else {},
-                metadata={"backend": "topconsole", "project": project, "job_id": instance, "request_id": request_id},
-            )
-        self.log(envelope.command, envelope.status, envelope.metadata,
-                 error={"code": envelope.error.code} if envelope.error else None)
-        return envelope
+        return job_rules(self, request, diagnosis_id=diagnosis_id, on_progress=on_progress, command="job.diagnose")
 
     reference_keys = ("instance_id", "logview_url", "project", "schema", "region", "task_name", "subquery_id")
     schema = input_schema or SNAPSHOT[JOB]

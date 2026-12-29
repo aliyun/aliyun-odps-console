@@ -2,13 +2,14 @@
 
 from urllib.parse import parse_qs
 
+from . import dw_inspect, dw_publish
 from .services import dataworks_page
 
 HOSTS = {"dataworks.cn-shanghai.aliyuncs.com", "dw-fixture.invalid"}
 PRIVATE = "must-not-be-projected"
 
 
-def response(action, method, query, body, headers):
+def response(action, method, query, body, headers, publication=None):
     internal = headers["Host"] == "dw-fixture.invalid"
     legacy = action in {"GetMetaTableLineage", "GetMetaTableOutput", "GetMetaColumnLineage", "GetProject",
                         "GetBaseline", "GetBaselineStatus"}
@@ -18,10 +19,19 @@ def response(action, method, query, body, headers):
     if headers.get("x-acs-security-token") != ("fixture-session" if internal else None):
         return None
     if action in {"GetMetaTableLineage", "GetMetaTableOutput"}:
-        page = dataworks_page(action, query)
+        if action == "GetMetaTableOutput" and query.get("PageSize") == ["50"]:
+            page = dataworks_page(action, dict(query, PageSize=["1"]))
+            if page:
+                page["PageSize"] = 50
+                page["DataEntityList"][0].update(TaskId="43", TaskInstanceId=1002)
+        else:
+            page = dataworks_page(action, query)
         if method != "POST" or body or not page:
             return None
         return {"Data": page} if internal else {"Success": True, "Data": page}
+    inspection = None if body else dw_inspect.response(action, method, query, internal)
+    if inspection is not None:
+        return inspection
     env = "EnvType" if internal else "ProjectEnv"
     common = {"PageNumber": 1, "PageSize": 10}
     pagination = {**common, "TotalCount": 1}
@@ -90,6 +100,8 @@ def response(action, method, query, body, headers):
     else:
         routes["ListProjects"] = ("POST", "form", common,
                                   {"PagingInfo": {**pagination, "Projects": [{"Id": 17, "Name": "test_project"}]}})
+    if action not in routes and publication is not None:
+        return dw_publish.response(publication, action, method, query, body, internal)
     if action not in routes:
         return None
     verb, placement, params, result = routes[action]
@@ -109,6 +121,12 @@ def cases(internal):
     scope = "--workspace-id 17"
     yield ("catalog.column.lineage", "--column-guid odps.test_project.events.id --direction up",
            "POST GetMetaColumnLineage", "columns.0.column_name", "id")
+    yield ("dataworks.column.lineage", "--column-guid odps.test_project.events.id --direction up",
+           "POST GetMetaColumnLineage", "columns.0.column_name", "id")
+    yield ("dataworks.table.lineage", "events --project test_project --direction up --limit 1",
+           "POST GetMetaTableLineage", "tables.0.table_name", "raw_events")
+    yield ("dataworks.table.outputs", "--table-guid odps.test_project.events --limit 1 --start-date 2026-12-14 --end-date 2026-12-15",
+           "POST GetMetaTableOutput", "outputs.0.dw_task_instance_id", 1001)
     if internal:
         yield "dataworks.workspace.list", "--member-id WB001", "GET ListProjectsOfMember", "scope", "member"
     else:

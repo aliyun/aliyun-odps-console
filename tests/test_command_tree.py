@@ -29,7 +29,7 @@ def test_retired_paths_fail_before_app_setup(monkeypatch, argv):
 def test_public_manifest_matches_the_approved_group_set():
     manifest = cli._command_manifest(cli.build_parser())
     names = {entry["command"] for entry in manifest["commands"]}
-    assert len(names) == 239
+    assert len(names) == 276
     assert {"dataworks.instance.trace", "dataworks.instance.compare"} <= names
     assert {"quota.ha-restore.plan", "permission.execute"} <= names
     assert {name.split(".")[0] for name in names} == set(GROUPS)

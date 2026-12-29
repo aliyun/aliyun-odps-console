@@ -621,7 +621,7 @@ def test_create_readback_and_uncertain_create(package, tmp_path):
     assert exc.value.error_code == "SEMANTIC_WRITE_UNCERTAIN"
 
 
-@pytest.mark.parametrize("provider,source", [("sts_token", "config_file"), ("access_key", "environment"),
+@pytest.mark.parametrize("provider,source", [("sts_token", "config_file"), ("access_key", "config_file"),
                                               ("external", "environment")])
 def test_unrelated_profile_ignores_environment_account(monkeypatch, provider, source):
     monkeypatch.setenv("MAXCOMPUTE_ACCOUNT_ID", "456")
@@ -633,11 +633,13 @@ def test_unrelated_profile_ignores_environment_account(monkeypatch, provider, so
     assert SemanticManager(backend, None).namespace == "123"
 
 
-def test_environment_sts_semantic_scope(monkeypatch):
+@pytest.mark.parametrize("auth_type,sources", [
+    ("sts_token", {"access_id": "environment", "secret_access_key": "environment", "security_token": "environment"}),
+    ("access_key", {"access_id": "environment", "secret_access_key": "environment", "security_token": "unset"}),
+])
+def test_environment_sts_semantic_scope(monkeypatch, auth_type, sources):
     backend = Catalog()
-    backend.resolved_auth = SimpleNamespace(auth_type="sts_token", setting_sources={
-        "access_id": "environment", "secret_access_key": "environment", "security_token": "environment",
-    })
+    backend.resolved_auth = SimpleNamespace(auth_type=auth_type, setting_sources=sources)
     identity = {"principal_id": "p4_987", "principal_type": "RAM_USER", "semantic_namespace": None}
     backend.whoami_info = lambda: (identity, [])
     monkeypatch.setenv("MAXCOMPUTE_ACCOUNT_ID", "123")

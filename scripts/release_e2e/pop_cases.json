@@ -917,9 +917,18 @@
         "view"
       ]
     },
-    "optimize.sql.stats": {
+    "optimize.sql.credits": {
       "request": {
         "bizDate": "20260101"
+      },
+      "wire": [
+        "GET GetMaxAgentQuotaUsageDetailStatistics /api/v1/maxAgentQuotaUsage/detail/statistics"
+      ]
+    },
+    "optimize.sql.stats": {
+      "request": {
+        "bizDate": "20260101",
+        "includeDailySummary": true
       },
       "wire": [
         "GET GetSqlAiTuningStats /api/v1/maxagent/sqlAiTuningStats"

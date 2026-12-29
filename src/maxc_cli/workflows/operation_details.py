@@ -4,7 +4,9 @@ import json
 import os
 import re
 from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 from ..contracts.detail_routes import SOURCES, route_fields
 from ..contracts.pagination import collection_cursor, source_cursor, source_token
@@ -576,7 +578,7 @@ def read_details(api, operation, request, *, start_if_missing=False):
 def read_tunnel_detail(api, request):
     from .operations import fields, page, quota_ref, short_name, time_window
 
-    fields(request, ("metric", "window", "quota", "project", "page"))
+    fields(request, ("metric", "window", "quota", "project", "page", "groupList", "tableList", "operationList"))
     metric = request.get("metric")
     if metric not in ("slot_usage_detail", "request_detail", "request_error_detail",
                       "throughput_summary", "throughput_detail"):
@@ -591,7 +593,23 @@ def read_tunnel_detail(api, request):
     limit, token = page(request.get("page"))
     if token:
         raise ValidationError("The Tunnel detail source does not return a continuation cursor.")
+    groups = {"project", "quota", "table", "operation"}
+    if metric in ("request_detail", "request_error_detail"):
+        groups.add("code")
+    operations = {"upload", "download", "stream_upload", "max_storage_read", "download_instance",
+                  "upsert", "max_storage_write", "table_preview"}
     body = {"groupList": ["project" if project else "quota"], "limit": limit}
+    for key, allowed in (("groupList", groups), ("operationList", operations), ("tableList", None)):
+        if key not in request:
+            continue
+        values = request[key]
+        if (not isinstance(values, list) or not 1 <= len(values) <= 100
+                or not all(isinstance(v, str) for v in values) or len(set(values)) != len(values)
+                or allowed is not None and set(values) - allowed):
+            raise ValidationError(f"Select distinct supported {key} values for this Tunnel metric.")
+        body[key] = [short_name(v) for v in values] if key == "tableList" else values
+    if not project and ("tableList" in body or "table" in body["groupList"]):
+        raise ValidationError("Supply the project for a table filter or grouping.")
     if quota:
         body["quotaNickname"] = (
             _quota_path(f"{quota['parent']['name']}#{quota['name']}") if "parent" in quota else quota["name"]
@@ -692,21 +710,64 @@ def read_storage_trend(api, request):
 
 
 
+_TUNING_METRICS = (
+    "totalSqlJobCount", "totalSqlJobCuTotal", "periodicSqlJobCount", "periodicSqlJobCuTotal",
+    "aiTuningAppliedJobCount", "aiTuningAppliedCuTotal", "aiTuningSavedCuTotal",
+    "appliedJobMissingSavedValueCount", "aiTuningCredits",
+)
+
+
+def _tuning_row(row, keys):
+    item = {key: row[key] for key in keys if key in row}
+    periodic, applied = item.get("periodicSqlJobCount"), item.get("aiTuningAppliedJobCount")
+    if periodic is not None and applied is not None and Decimal(str(periodic)) > 0:
+        item["coveragePercent"] = float(100 * Decimal(str(applied)) / Decimal(str(periodic)))
+    used = item.get("jobCuTotal", item.get("periodicSqlJobCuTotal"))
+    saved = item.get("aiTuningSavedCuTotal")
+    if used is not None and saved is not None:
+        baseline = Decimal(str(used)) + Decimal(str(saved))
+        if baseline > 0:
+            item["optimizationPercent"] = float(100 * Decimal(str(saved)) / baseline)
+    return item
+
+
+def _tuning_week(days, biz_date):
+    end = datetime.strptime(biz_date, "%Y%m%d")
+    if len(days) != 7 or end.toordinal() < 7:
+        return {}
+    expected = {(end - timedelta(days=i)).strftime("%Y%m%d") for i in range(7)}
+    if {day.get("bizDate") for day in days} != expected:
+        return {}
+    totals = {}
+    for key, field in (("weeklyCredits", "aiTuningCredits"), ("weeklySavedCu", "aiTuningSavedCuTotal")):
+        if all(day.get(field) is not None for day in days):
+            totals[key] = format(sum(Decimal(str(day[field])) for day in days), "f")
+    return totals
+
+
 def read_sql_ai_tuning(api, request):
     from .operations import fields, snapshot_date
 
     sources = {
-        "stats": ("GetSqlAiTuningStats", "sqlAiTuningStats"),
-        "savings-ranking": ("GetSqlAiTuningSavingsRanking", "sqlAiTuningSavingsRanking"),
-        "top-jobs": ("ListSqlAiTuningTopJobs", "sqlAiTuningTopJobs"),
+        "credits": ("GetMaxAgentQuotaUsageDetailStatistics", "/api/v1/maxAgentQuotaUsage/detail/statistics"),
+        "stats": ("GetSqlAiTuningStats", "/api/v1/maxagent/sqlAiTuningStats"),
+        "savings-ranking": ("GetSqlAiTuningSavingsRanking", "/api/v1/maxagent/sqlAiTuningSavingsRanking"),
+        "top-jobs": ("ListSqlAiTuningTopJobs", "/api/v1/maxagent/sqlAiTuningTopJobs"),
     }
     fields(request, ("section", "bizDate", "includeDailySummary", "limit"))
     section = request.get("section")
     if not isinstance(section, str) or section not in sources:
-        raise ValidationError("Select stats, savings-ranking or top-jobs.")
+        raise ValidationError("Select stats, credits, savings-ranking or top-jobs.")
     biz_date = snapshot_date(request.get("bizDate"))
     query = {"bizDate": biz_date}
-    if section == "stats":
+    if section == "credits":
+        fields(request, ("section", "bizDate"))
+        start = datetime.strptime(biz_date, "%Y%m%d").replace(tzinfo=ZoneInfo("Asia/Shanghai"))
+        if biz_date == "99991231":
+            raise ValidationError("The inclusive billing day must have a valid next midnight.")
+        query = {"agentType": "Sql-Ai-Tuning", "startTime": int(start.timestamp()) * 1000,
+                 "endTime": int((start + timedelta(days=1)).timestamp()) * 1000 - 1}
+    elif section == "stats":
         fields(request, ("section", "bizDate", "includeDailySummary"))
         if "includeDailySummary" in request:
             if type(request["includeDailySummary"]) is not bool:
@@ -716,37 +777,46 @@ def read_sql_ai_tuning(api, request):
         fields(request, ("section", "bizDate", "limit"))
         if "limit" in request:
             limit = request["limit"]
-            if type(limit) is not int or not 1 <= limit <= 1000:
-                raise ValidationError("Limit must be an integer from 1 to 1000.")
+            maximum = 2147483647 if section == "savings-ranking" else 1000
+            if type(limit) is not int or not 1 <= limit <= maximum:
+                raise ValidationError(f"Limit must be an integer from 1 to {maximum}.")
             query["limit"] = limit
 
     action, route = sources[section]
-    response = api.read(action, f"/api/v1/maxagent/{route}", query=query)
+    response = api.read(action, route, query=query)
     provenance = api.provenance(action, response.get("requestId"), service="MaxCompute")
     if response.get("errorCode") or (
         isinstance(response.get("httpCode"), int) and response["httpCode"] >= 400
     ):
         raise BackendConnectionError("The SQL AI Tuning source rejected the read.", context=provenance)
 
-    metric_fields = ("aiTuningAppliedJobCount", "aiTuningSavedCuTotal", "appliedJobMissingSavedValueCount")
+    result = {"section": section, "scope": "caller-account", "bizDate": biz_date, "provenance": provenance}
+    if section == "credits":
+        data = response.get("data")
+        if not isinstance(data, dict) or data.get("totalCredits") is None:
+            raise BackendConnectionError("SQL AI Tuning Credits total is unavailable.", context=provenance)
+        return {**result, "totalCredits": data["totalCredits"], "recordCount": data.get("recordCount")}
+
     visible_fields = {
-        "stats": ("projectName", "totalSqlJobCount", *metric_fields),
-        "savings-ranking": ("rank", "projectName", *metric_fields),
-        "top-jobs": ("rank", "projectName", "instanceId", "aiTuningSavedCuTotal", "hasMissingSavedValue"),
+        "stats": ("projectName", *_TUNING_METRICS),
+        "savings-ranking": ("rank", "projectName", *_TUNING_METRICS),
+        "top-jobs": ("rank", "projectName", "instanceId", "signatureId", "jobCuTotal",
+                     "aiTuningSavedCuTotal", "hasMissingSavedValue"),
     }
 
     def projection(field, keys):
         rows = response.get(field)
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
             raise BackendConnectionError("The SQL AI Tuning source did not return the requested list.", context=provenance)
-        return [{key: row[key] for key in keys if key in row} for row in rows]
+        return [_tuning_row(row, keys) for row in rows]
 
-    result = {
-        "section": section, "scope": "caller-account", "bizDate": biz_date,
-        "rows": projection("data", visible_fields[section]), "provenance": provenance,
-    }
-    if query.get("includeDailySummary"):
-        result["dailySummary"] = projection("dailySummary", ("bizDate", "totalSqlJobCount", *metric_fields))
+    try:
+        result["rows"] = projection("data", visible_fields[section])
+        if query.get("includeDailySummary"):
+            result["dailySummary"] = projection("dailySummary", ("bizDate", *_TUNING_METRICS))
+            result.update(_tuning_week(result["dailySummary"], biz_date))
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise BackendConnectionError("Invalid SQL AI Tuning metrics.", context=provenance) from exc
     return result
 
 

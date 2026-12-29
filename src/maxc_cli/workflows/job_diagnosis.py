@@ -22,11 +22,11 @@ def normalize_scene_results(rows, target, source, *, max_bytes=128 * 1024):
     if not isinstance(rows, list) or len(rows) > 32 or any(not isinstance(row, dict) for row in rows):
         raise BackendConnectionError("The source did not return a bounded diagnostic rule list.", context=source)
     rules = []
-    seen = set()
+    # Different stages can trigger the same sceneTag. Preserve each source row.
     for row in rows:
         code, severity = row.get("sceneTag"), row.get("type")
         summary, description, params = (row.get(key) for key in ("summary", "description", "params"))
-        if (not isinstance(code, str) or not code.strip() or len(code) > 256 or "\0" in code or code in seen
+        if (not isinstance(code, str) or not code.strip() or len(code) > 256 or "\0" in code
                 or severity not in ("ERROR", "FATAL", "WARNING", "INFO")
                 or summary is not None and (not isinstance(summary, str) or len(summary) > 4000)
                 or description is not None and (not isinstance(description, str) or len(description) > 8000)
@@ -37,9 +37,13 @@ def normalize_scene_results(rows, target, source, *, max_bytes=128 * 1024):
         message = next((value for value in (summary, description) if value and value.strip()), None)
         if not message:
             raise BackendConnectionError("A diagnostic rule result had no source message.", context=source)
-        seen.add(code)
+        scene = row.get("scene")
+        if scene is not None and not isinstance(scene, str):
+            raise BackendConnectionError("The diagnostic scene was malformed.", context=source)
         rules.append({
             "code": code, "severity": severity, "message": message, "evidenceRefs": [],
+            **({"scene": scene} if scene is not None else {}),
+            **({"summary": summary} if summary is not None else {}),
             **({"description": description} if description is not None else {}),
             **({"parameters": params} if params is not None else {}),
             "sourceEvidence": {"action": "GetSQLJobDiagnosis", "requestId": source.get("requestId"),
@@ -72,11 +76,11 @@ def _native_dispatch_receipt(api, target):
         save_native_diagnosis_receipt(receipt)
     except (MaxCError, OSError) as exc:
         raise BackendConnectionError("The diagnostic ID could not be saved for safe continuation.", recoverable=False,
-                                     context={**origin, "diagnosisId": diagnosis_id}) from exc
+                                     context={**origin, **receipt}) from exc
     return receipt
 
 
-def run_native_job_diagnosis(api, target, *, diagnosis_id=None, on_progress=None):
+def run_native_job_diagnosis(api, target, *, diagnosis_id=None, on_progress=None, command="job.diagnose"):
     if diagnosis_id is None:
         receipt = _native_dispatch_receipt(api, target)
         diagnosis_id = receipt["diagnosisId"]
@@ -93,31 +97,36 @@ def run_native_job_diagnosis(api, target, *, diagnosis_id=None, on_progress=None
             result, source = read_sql_job_diagnosis(api, target, diagnosis_id)
         except MaxCError as exc:
             # Preserve the accepted ID when its read-back is unavailable.
-            exc.context = {**(exc.context or {}), "diagnosisId": diagnosis_id, "target": target}
+            exc.context = {**(exc.context or {}), **receipt}
             raise
         status = result.get("status")
         scene_results = result.get("sceneResults")
-        # Exact-ID reads can omit status when the task succeeded with no findings.
-        if status is None and scene_results == []:
+        # Legacy exact-ID reads signal completion with a list, even when status is absent.
+        if status is None and isinstance(scene_results, list):
             status = "Success"
         metadata = {"backend": "topconsole", "request_id": source.get("requestId"),
                     "project": target["project"], "job_id": target["instanceId"]}
         data = {**receipt, "provenance": source}
         if status == "Success":
-            rules = normalize_scene_results(scene_results, target, source, max_bytes=80 * 1024)
+            try:
+                rules = normalize_scene_results(scene_results, target, source, max_bytes=80 * 1024)
+            except MaxCError as exc:
+                # Parsing a response must not lose a diagnostic task already accepted.
+                exc.context = {**source, **receipt}
+                raise
             data.update(sourceStatus=status, rules=rules, ruleListComplete=True, exhaustiveRuleCoverageProven=False)
-            return Envelope(command="job.diagnose", status="success", data=data, metadata=metadata)
+            return Envelope(command=command, status="success", data=data, metadata=metadata)
         if status == "Failed":
             data["sourceStatus"] = status
-            return Envelope(command="job.diagnose", status="failure", data=data, metadata=metadata,
+            return Envelope(command=command, status="failure", data=data, metadata=metadata,
                             error=ErrorPayload(code="NATIVE_DIAGNOSIS_FAILED", message="The native diagnosis failed.",
                                                suggestion=None, recoverable=False))
         # The first exact-ID read can contain only the task identity while it initializes.
         if status != "InProgress" and (status is not None or scene_results is not None):
             raise BackendConnectionError("TopConsole returned an unknown diagnostic status.", recoverable=False,
-                                         context={**source, "diagnosisId": diagnosis_id, "target": target})
+                                         context={**source, **receipt})
         remaining = deadline - monotonic()
         if remaining <= 0:
             data["sourceStatus"] = status
-            return Envelope(command="job.diagnose", status="pending", data=data, metadata=metadata)
+            return Envelope(command=command, status="pending", data=data, metadata=metadata)
         sleep(min(_POLL_INTERVAL_SECONDS, remaining))

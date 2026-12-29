@@ -256,7 +256,8 @@ class TestAgentNativeDiscovery:
             for effect in upload_effects
         )
         query_args = {item["name"]: item for item in commands["query.run"]["arguments"]}
-        assert query_args["force"]["help"].startswith("Allow one explicitly authorized")
+        assert "explicitly authorized" in query_args["force"]["help"]
+        assert "script" in query_args["force"]["help"]
         assert query_args["force"]["visibility"] == "public"
         assert query_args["force"]["agent_allowed"] is True
         query_mutation = next(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import os
 import shutil
+import tempfile
 from pathlib import Path
 
 from ..exceptions import ValidationError
@@ -101,4 +102,24 @@ def validate_download_output_path(
             f"Download output directory is not writable: {parent}",
             suggestion="Choose a writable directory or correct its permissions.",
         )
+    return path
+
+
+def publish_script(filename: str, script: str) -> Path:
+    """Publish UTF-8 script bytes with exclusive creation and private permissions."""
+    path = Path(filename).expanduser()
+    try:
+        with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+            staged = Path(tmp) / "script"
+            with os.fdopen(
+                os.open(staged, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600), "wb"
+            ) as out:
+                out.write(script.encode("utf-8"))
+            publish_new_output(staged, path)
+    except FileExistsError:
+        raise ValidationError("Script destination already exists. Choose a new path.") from None
+    except OSError:
+        raise ValidationError(
+            "Cannot save script. Check the destination directory and permissions."
+        ) from None
     return path

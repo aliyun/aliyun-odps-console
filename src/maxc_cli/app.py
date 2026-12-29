@@ -30,6 +30,7 @@ from .workflows import session as session_workflow
 from .workflows import skills as skills_workflow
 from .workflows import sql as sql_workflow
 from .workflows import transfers as transfers_workflow
+from .workflows import udf_publication
 from .workflows.masking import mask_rows
 from .workflows.skills import render_skill_template as render_skill_template
 
@@ -195,6 +196,7 @@ class MaxCApp:
     _cache_age_seconds = metadata_workflow._cache_age_seconds
     _cache_metadata = metadata_workflow._cache_metadata
     meta_list_functions = metadata_workflow.meta_list_functions
+    meta_publish_function = udf_publication.publish_function
     meta_describe_function = metadata_workflow.meta_describe_function
     meta_list_tables = metadata_workflow.meta_list_tables
     _resolve_table_scope = metadata_workflow._resolve_table_scope
@@ -246,6 +248,7 @@ class MaxCApp:
     job_diagnose = jobs_workflow.job_diagnose
     job_diagnose_stream = jobs_workflow.job_diagnose_stream
     job_diagnose_request = jobs_workflow.job_diagnose_request
+    job_rules = jobs_workflow.job_rules
     _gateway_job_diagnosis = jobs_workflow._gateway_job_diagnosis
     list_jobs = jobs_workflow.list_jobs
     job_logview_attachment = jobs_workflow.job_logview_attachment

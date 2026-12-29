@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import dataworks, fe_ops
+from . import dataworks, dw_inspect, dw_publish, fe_ops, observations
 from .services import WireHandler, server
 
 HOSTS = {"maxcompute.cn-shanghai.aliyuncs.com", "business.aliyuncs.com", *dataworks.HOSTS}
@@ -53,6 +53,7 @@ def pop_proxy(root, certificate):
     feature = {}
     analyses = {}
     diagnoses_waiting = set()
+    publications = {host: {} for host in dataworks.HOSTS}
 
     class PopHandler(WireHandler):
         def dispatch(self):
@@ -69,11 +70,15 @@ def pop_proxy(root, certificate):
                 self.respond({"Code": "INVALID_FIXTURE_REQUEST", "RequestId": REQUEST_ID}, status=400)
                 return
             if host in dataworks.HOSTS:
-                result = dataworks.response(action, self.command, query, body, self.headers)
+                result = dataworks.response(action, self.command, query, body, self.headers, publications[host])
                 if result is None:
                     self.respond({"Code": "BAD_DATAWORKS_REQUEST", "RequestId": REQUEST_ID}, status=400)
                 else:
                     self.respond({"RequestId": REQUEST_ID, **result})
+                return
+            data = observations.response(action, request.path, query, body)
+            if data is not None:
+                self.respond({"data": data, "requestId": REQUEST_ID})
                 return
             if action == "GetTenant" and not query and not body:
                 data = {"tenantId": "tenant-fixture", "settings": {"modelEnabled": True}}
@@ -182,10 +187,28 @@ def pop_proxy(root, certificate):
                 data = {"nickName": "fixture", "regionId": "cn-shanghai",
                         "subQuotaInfoList": [{"nickName": "fixture_child", "id": "10002",
                                               "parameter": {"minCU": 0, "maxCU": 1}}]}
+            elif action in {"GetSqlAiTuningStats", "GetSqlAiTuningSavingsRanking", "ListSqlAiTuningTopJobs"}:
+                assert query["bizDate"] == ["20260101"]
+                row = {"projectName": "report", "periodicSqlJobCount": 4, "aiTuningAppliedJobCount": 3,
+                       "jobCuTotal": 8, "periodicSqlJobCuTotal": 8, "aiTuningSavedCuTotal": 2,
+                       "signatureId": "sig", "sql": "excluded"}
+                if action == "GetSqlAiTuningStats":
+                    assert query["includeDailySummary"] == ["true"]
+                    self.respond({"requestId": REQUEST_ID, "data": [row], "dailySummary": [
+                        {**row, "bizDate": "20260101", "aiTuningCredits": 0}
+                    ]})
+                    return
+                data = [row]
+            elif action == "GetMaxAgentQuotaUsageDetailStatistics":
+                assert query == {"agentType": ["Sql-Ai-Tuning"], "startTime": ["1767196800000"],
+                                 "endTime": ["1767283199999"]}
+                data = {"totalCredits": 0, "recordCount": 0}
             elif action == "UpdateProjectModelTier":
                 data = "success"
             elif action == "SaveLogview":
-                self.respond(json.dumps({"version": "2", "basicModel": {"instanceId": "fixture-job"}}),
+                archive = {"version": "2", "basicModel": {"id": "fixture-job", "projectName": "test_project"},
+                           "extraInfoModel": {"queueingInfo": {"properties": {"queueLength": 4, "waitPos": 0}}}}
+                self.respond(json.dumps(archive),
                              content_type="application/octet-stream",
                              headers=(("Content-Disposition", "attachment; filename=logview.json"),
                                       ("x-acs-request-id", REQUEST_ID)))
@@ -249,6 +272,8 @@ def check_fe_exchange(cli, name, args, wire, traffic, fe_traffic, *, request=Non
 
 
 def dataworks_commands(cli, traffic):
+    dw_inspect.exercise(cli, traffic, check_exchange, "MAXCOMPUTE_DATAWORKS_ENDPOINT" in cli.env)
+    dw_publish.exercise(cli, traffic, check_exchange, "MAXCOMPUTE_DATAWORKS_ENDPOINT" in cli.env)
     name = "catalog.table.lineage"
     args = ["events", "--project", "test_project", "--direction", "up", "--limit", "1"]
     wire = ["POST GetMetaTableLineage /"]
@@ -293,6 +318,17 @@ def dataworks_commands(cli, traffic):
                    f"Unexpected DataWorks result for {field}")
 
 
+def native_rules(cli, traffic):
+    job = ["fixture-job", "--project", "test_project"]
+    poll = "GET GetSQLJobDiagnosis /api/v1/jobinsight/sql"
+    started = check_exchange(cli, "job.rules", [*job, "--start"],
+                             ["POST TriggerSQLJobDiagnosis /api/v1/jobinsight/sql", poll, poll], traffic)
+    cli.expect("job.rules", started.get("diagnosisId") == "fixture-diagnosis", "Missing native ID")
+    read = check_exchange(cli, "job.rules", [*job, "--diagnosis-id", "fixture-diagnosis"], [poll], traffic)
+    cli.expect("job.rules", read.get("sourceStatus") == "Success" and read.get("rules") == [],
+               "Reading a completed task with no findings should return an empty list")
+
+
 def control_plane_commands(cli, proxy, traffic, fe_traffic):
     cases = json.loads(CASES_FILE.read_text(encoding="utf-8"))
     cli.env.update({
@@ -316,6 +352,7 @@ def control_plane_commands(cli, proxy, traffic, fe_traffic):
     finally:
         cli.env["MAXC_CONFIG"] = original
         cli.env.pop("MAXCOMPUTE_DATAWORKS_ENDPOINT")
+    observations.exercise(cli, traffic, check_exchange, REQUEST_ID)
     allowed_reads = {"permission.audit.project", "network.link.list", "network.link.get", "network.endpoint.list", "schedule.maxagent.get", "schedule.maxagent.list", "schedule.maxagent.runs"}
     for name, case in cases["reads"].items():
         if name == "data.preview":
@@ -325,6 +362,23 @@ def control_plane_commands(cli, proxy, traffic, fe_traffic):
                 data = check_exchange(cli, name, args, case["wire"], traffic, request=request)
                 cli.expect(name, data.get("value") == {"tenantId": "tenant-fixture", "settings": {"modelEnabled": True}},
                            "Current tenant lookup lost its ID or settings")
+        elif name.startswith("optimize.sql."):
+            args = ["--biz-date", "20260101"]
+            if name == "optimize.sql.stats":
+                args.append("--include-daily-summary")
+            if "limit" in case["request"]:
+                args.extend(["--limit", str(case["request"]["limit"])])
+            result = check_exchange(cli, name, args, case["wire"], traffic)
+            cli.expect(name, result.get("provenance", {}).get("requestId") == REQUEST_ID, "Missing source receipt")
+            if name == "optimize.sql.credits":
+                cli.expect(name, result.get("totalCredits") == 0, "Lost actual zero Credits")
+            else:
+                rows = result.get("rows") or [{}]
+                cli.expect(name, rows[0].get("optimizationPercent") == 20 and "sql" not in rows[0],
+                           "Incorrect tuning projection")
+                if name == "optimize.sql.stats":
+                    cli.expect(name, (result.get("dailySummary") or [{}])[0].get("coveragePercent") == 75,
+                               "Missing daily coverage")
         elif name in fe_ops.READS:
             check_fe_exchange(cli, name, [*case.get("args", []), "--stdin"], fe_ops.READS[name], traffic, fe_traffic, request=case["request"])
         else:
@@ -447,9 +501,13 @@ def control_plane_commands(cli, proxy, traffic, fe_traffic):
                "Enabling HTTP must require the existing exposure acknowledgement")
 
     attachment = cli.home / "offline-logview.json"
-    check_exchange(cli, "job.logview.save", ["fixture-job", "--project", "test_project", "--output", str(attachment)],
-                   ["GET SaveLogview /api/v1/inner/logview/project/test_project/instance/fixture-job/save"], traffic)
+    receipt = check_exchange(cli, "job.logview.save", ["fixture-job", "--project", "test_project", "--output", str(attachment)],
+                             ["GET SaveLogview /api/v1/inner/logview/project/test_project/instance/fixture-job/save"], traffic)
+    cli.expect("job.logview.save", receipt.get("queueing") == {
+        "source": "extraInfoModel.queueingInfo.properties", "queueLength": 4, "waitPos": 0,
+    }, "The archive receipt did not preserve the source queue fields")
     cli.expect("job.logview.save", attachment.is_file(), "The exact source attachment was not published")
+    native_rules(cli, traffic)
     diagnosis_request = {"source": "native_rules", "project": "test_project", "instance_id": "fixture-job"}
     start = len(traffic)
     denied = cli.process("job.diagnose", ["job", "diagnose", "--stdin", "--json"],

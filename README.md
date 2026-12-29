@@ -379,13 +379,13 @@ src/maxc_cli/
 ## 限制
 
 - **查询安全**：SQL 默认按只读请求处理。只有用户明确要求具体 DDL/DML
-  时，才核对完整 statement、project、schema、目标和影响，通过 `query`
-  或 `query submit` 一次提交一条语句并显式增加 `--allow-write --force`。`data upload`、
+  时，才核对完整脚本、project、schema、每项操作的目标和影响，通过 `query run`
+  或 `query submit` 加 `--allow-write --force` 一次提交。多语句自动使用脚本模式，
+  `SET` 放在开头，脚本中途不能切换执行上下文。失败后先核对原作业和目标表，
+  不假定整段回滚。`query cost` 支持整段估算，`validate` 和 `explain` 只接受单句。`data upload`、
   `data download --overwrite` 和 `job cancel` 是独立的有副作用操作，同样需
-  与影响相匹配的明确授权。权限、账号、project、system、resource、package
-  等管理 SQL 和未知语法不在公共 `--force` 正向允许列表中。前置 `SET`
-  同样属于执行上下文：项目安全、访问控制和脱敏参数始终被阻断，强制写入
-  仅接受已审查的语句级执行参数。
+  与影响相匹配的明确授权。语法、参数和权限由 MaxCompute 校验。
+  项目属性命令 `SETPROJECT` 不通过 SQL 作业提交。
 - **写入开关**：真实上传、取消作业、修改本地表语义标注、提交 Catalog 语义包变更都需要 `--allow-write`。预览、只读查询和普通本地输出不需要。`--allow-write` 不替代 `--force`、`--yes`、目标/版本校验或服务端权限。`maxc agent mcp serve` 默认只转发明确标为只读的工具；显式允许写入时，客户端仍须为每次写入获取用户批准。
 - **实时诊断与本地卸载**：用 `job diagnose` 的 `--native-rules`、`--question`、`--stream`、`--stdin` 或 `--file` 发起远端诊断须加 `--allow-write`。卸载已安装的 Skill 时，`agent skill uninstall` 要求 `--force` 和目标目录中的 MaxC 安装标记。
 - **提交安全命令**需要指定项目和完整命令，例如 `maxc permission execute --project src_demo --command 'ADD TABLE orders TO PACKAGE share_pkg' --allow-write --json`。每次只提交一条无注释命令，允许一个末尾分号。通过项目授权接口执行，保留原文省略的权限。先核对项目、权限和影响范围，在 MaxAgent 内还须逐次审批。完成后用 `permission package get` 等查询命令回读。`--force` 不能代替 `--allow-write`。常规查询优先用专用的只读命令。

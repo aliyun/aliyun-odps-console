@@ -826,7 +826,7 @@ def _run(
             "WRITE_OPERATION_REQUIRES_FORCE": AgentHints(
                 warnings=[
                     "These flags are not authorization. Use --allow-write and --force only for "
-                    "one exact non-read SQL statement explicitly authorized by the user."
+                    "the exact statement or complete script explicitly authorized by the user."
                 ],
             ),
             "UNSUPPORTED_SQL_OPERATION": AgentHints(

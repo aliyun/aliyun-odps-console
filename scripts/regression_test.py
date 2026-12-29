@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import subprocess
 import sys
@@ -98,6 +99,24 @@ def local_commands(cli, endpoint):
     cli.expect("session.reset", shown.get("project", {}).get("value") == PROJECT, "Session unset did not restore the authenticated project")
 
 
+def function_preflight(cli, traffic):
+    name = "catalog.function.publish"
+    source = b"class Upper: pass\n"
+    (cli.home / "fixture_udf.py").write_bytes(source)
+    argv = ["fixture_upper", "--project", PROJECT, "--schema", "default",
+            "--class-name", "fixture_udf.Upper", "--file", "fixture_udf.py"]
+    start = len(traffic)
+    plan = cli.call(name, *argv, "--dry-run")
+    digest = hashlib.sha256(source).hexdigest()
+    cli.expect(name, plan.get("sha256") == digest and plan.get("result") == "would_create"
+               and plan.get("observed") == "absent", "Wrong publication plan or digest")
+    denied = cli.process(name, [*name.split("."), *argv, "--sha256", digest, "--json"])
+    cli.expect(name, denied.returncode == 2 and "WRITE_OPT_IN_REQUIRED" in denied.stdout,
+               "Publication without --allow-write must be rejected")
+    cli.expect(name, all(method == "GET" for method, _, _ in traffic[start:]),
+               "Publication preflight or rejected write sent a mutation")
+
+
 def data_commands(cli):
     identity = cli.call("auth.whoami", keys=("identity",)).get("identity", {})
     cli.expect("auth.whoami", identity.get("authenticated") is True and identity.get("validation_status") == "verified", "Fixture identity did not pass online verification")
@@ -116,7 +135,10 @@ def data_commands(cli):
         ("catalog.partition.latest", ["events"], "partition"),
         ("catalog.table.freshness", ["events"], "freshness"),
     ):
-        cli.call(command, *argv, keys=(key,))
+        result = cli.call(command, *argv, keys=(key,))
+        if command == "catalog.schema.list":
+            cli.expect(command, result.get("namespace_model") == "2-tier" and result.get("schemas") == [],
+                       "The two-tier fixture must not expose schemas")
 
     for project, model, expected in ((PROJECT, "2-tier", []), (SCHEMA_PROJECT, "3-tier", [{"name": "default"}])):
         data = cli.call("catalog.schema.list", "--project", project, keys=("schemas", "namespace_model"))
@@ -472,6 +494,7 @@ def acceptance(executable, root, upstream, expected_version, baseline=None):
         manifest_matches = compare_manifest(cli, baseline, manifest) if baseline else None
         local_commands(cli, endpoint)
         local_business_commands(cli)
+        function_preflight(cli, traffic)
         data_commands(cli)
         job_id = job_commands(cli)
         legacy_commands(cli, job_id)

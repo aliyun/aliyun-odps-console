@@ -73,6 +73,17 @@ DIAGNOSIS_CONTRACT = CommandContract(
 )
 
 
+RULES_CONTRACT = CommandContract(
+    effects=lambda: [
+        _manifest_effect("remote", "trigger", "topconsole_sql_diagnosis_task",
+                         when=_manifest_condition("start", equals=True),
+                         note="Starts a rule check for one existing SQL instance. Does not submit SQL."),
+        _manifest_effect("remote", "read", "topconsole_sql_diagnosis_task"),
+    ],
+    write_opt_in=False,
+)
+
+
 class _JobListLimit(argparse.Action):
     """Distinguish an explicit --limit 20 from the default on a file request."""
 
@@ -126,7 +137,7 @@ def register(subparsers, schemas=None):
         "--force",
         action="store_true",
         default=False,
-        help="Allow one explicitly authorized non-read SQL statement (never inferred from a read request)",
+        help="Allow the entire explicitly authorized SQL input, including every statement in a script",
     )
     job_submit.set_defaults(handler=_handle_job_submit, mcqa_fallback=None)
 
@@ -143,6 +154,20 @@ def register(subparsers, schemas=None):
     job_wait.add_argument("--stream", action="store_true", help="Emit buffered lifecycle events as NDJSON after the wait completes")
     job_wait.add_argument("--timeout", type=positive_int, default=None, help="Timeout in seconds (default: 300)")
     job_wait.set_defaults(handler=_handle_job_wait)
+
+    rules = _make_parser(job_subparsers, "rules", "job.rules", help="Run or resume native SQL job rules")
+    rules.add_argument("job_id", help="Original SQL instance ID")
+    rules.add_argument("--project", required=True, help="Project that owns this instance")
+    request = rules.add_mutually_exclusive_group(required=True)
+    request.add_argument("--start", action="store_true", help="Start a rule check for this existing SQL instance")
+    request.add_argument("--diagnosis-id", help="Read only the original task with this diagnosisId")
+    rules.add_argument("--json", action="store_true", help="Output as JSON envelope")
+    rules.epilog = (
+        "Examples\n  maxc job rules job_id --project my_proj --start --json\n"
+        "  maxc job rules job_id --project my_proj --diagnosis-id diagnosis_id --json\n"
+        "A pending response includes the ID to resume. This command does not run the SQL again."
+    )
+    rules.set_defaults(handler=_handle_job_rules, maxc_contract=RULES_CONTRACT)
 
     job_diagnose = _make_parser(job_subparsers, "diagnose", "job.diagnose", help="Diagnose job status and failure reasons")
     _add_metadata_batch_args(job_diagnose)
@@ -271,7 +296,7 @@ def register(subparsers, schemas=None):
     )
 
     _add_ops_command(job_subparsers, "tuning", "job.tuning", "sql_ai_tuning_read",
-                     "Read SQL AI Tuning statistics or CU savings within the authenticated account")
+                     "Read SQL AI Tuning statistics, credits or CU savings within the authenticated account")
 
     periodic_tasks = _make_parser(
         job_subparsers, "periodic-task", "job.periodic-task", help="Read periodic tasks and their runs",
@@ -284,6 +309,10 @@ def register(subparsers, schemas=None):
     ):
         _add_ops_command(periodic_task_commands, name, f"job.periodic-task.{name}", operation, summary)
 
+    _add_ops_command(job_subparsers, "quota-usage", "job.quota-usage", "job_quota_usage",
+                     "Read aligned job and Quota resource samples for an instance")
+    _add_ops_command(job_subparsers, "compare", "job.compare", "job_compare",
+                     "Compare two exact job instances in one project")
     _add_ops_command(job_subparsers, "metrics", "job.metrics", "job_metrics_query",
                      "Read job metrics for a project, Quota, or the authenticated account")
 
@@ -357,12 +386,13 @@ def _handle_job_inspect(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) 
 
 def _handle_job_logview_save(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> None:
     output = _prepare_output_path(args.output, overwrite=False)
+    queueing = None
     if args.kind:
         if output.suffix != (".xml" if args.kind == "source-xml" else ".json"):
             raise ValidationError("Use .xml for source XML and .json for the other LogView attachments.")
         attachment, source = app.job_logview_detail_attachment(args.project, args.instance, args.kind)
     else:
-        attachment, source = app.job_logview_attachment(args.project, args.instance)
+        attachment, source, queueing = app.job_logview_attachment(args.project, args.instance)
     staged = None
     try:
         with NamedTemporaryFile(mode="wb", dir=output.parent, prefix=f".{output.name}.", delete=False) as handle:
@@ -380,9 +410,30 @@ def _handle_job_logview_save(app: MaxCApp, args: argparse.Namespace, stdout: Tex
         command="job.logview-save", status="success",
         data={"project": args.project, "instance": args.instance, "output": args.output,
               "bytes": len(attachment), "sha256": hashlib.sha256(attachment).hexdigest(), "source": source,
-              **({"kind": args.kind} if args.kind else {})},
+              **({"kind": args.kind} if args.kind else {}), **({"queueing": queueing} if queueing else {})},
     )
     app.log(envelope.command, envelope.status, envelope.metadata)
+    _emit_envelope(envelope, args=args, stdout=stdout, default_format="json")
+
+
+def _add_rule_continuation(envelope: Envelope, args: argparse.Namespace) -> None:
+    if (envelope.metadata.get("backend") == "topconsole" and envelope.data.get("diagnosisId")
+            and (envelope.status == "pending" or (envelope.error and envelope.error.recoverable))):
+        hints = envelope.agent_hints or AgentHints()
+        config_path = getattr(args, "requested_config_path", None)
+        hints.actions.insert(0, action(
+            envelope.command,
+            title="Continue the existing native diagnosis",
+            data={"diagnosis_id": envelope.data["diagnosisId"]},
+            metadata={**envelope.metadata, "config_path": str(config_path) if config_path else None},
+        ))
+        envelope.agent_hints = hints
+
+
+def _handle_job_rules(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> None:
+    request = {"project": args.project, "instance_id": args.job_id}
+    envelope = app.job_rules(request, diagnosis_id=args.diagnosis_id)
+    _add_rule_continuation(envelope, args)
     _emit_envelope(envelope, args=args, stdout=stdout, default_format="json")
 
 
@@ -463,18 +514,7 @@ def _handle_job_diagnose(app: MaxCApp, args: argparse.Namespace, stdout: TextIO)
         _prepare_job_failure_envelope(envelope, args)
         app.log(envelope.command, envelope.status, envelope.metadata, error={"code": envelope.error.code})
 
-    if (envelope.metadata.get("backend") == "topconsole" and envelope.data.get("diagnosisId")
-            and (envelope.status == "pending" or (envelope.error and envelope.error.recoverable))):
-        hints = envelope.agent_hints or AgentHints()
-        config_path = getattr(args, "requested_config_path", None)
-        hints.actions.insert(0, action(
-            "job.diagnose",
-            title="Continue the existing native diagnosis",
-            data={"diagnosis_id": envelope.data["diagnosisId"]},
-            metadata={**envelope.metadata, "config_path": str(config_path) if config_path else None},
-        ))
-        envelope.agent_hints = hints
-
+    _add_rule_continuation(envelope, args)
     if args.stream:
         _set_envelope_exit_code(envelope, args)
         _emit_job_stream_terminal(envelope, args, stdout)

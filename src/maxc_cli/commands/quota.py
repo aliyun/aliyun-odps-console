@@ -27,6 +27,8 @@ def register(subparsers):
         if name == "get":
             child.add_argument("--name", help="Exact compute Quota nickname or internal name")
             child.add_argument("--parent", help="Exact parent Quota nickname or internal name")
+    _add_ops_command(children, "distribution", "quota.distribution", "quota_distribution",
+                     "Read running and waiting jobs by priority at a Quota sample time")
     _add_ops_command(children, "metrics", "quota.metrics", "quota_metrics_query",
              "Read CPU and memory metrics for an exact compute Quota")
 

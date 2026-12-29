@@ -315,6 +315,12 @@ def fixtures(root, upstream):
                 self.xml(f"<Quotas>{quota}<Marker/></Quotas>" if path == "/quotas" else quota)
             elif self.command == "GET" and path.endswith("/schemas"):
                 self.xml("<Schemas><Schema><Name>default</Name></Schema><Marker/></Schemas>")
+            elif self.command == "GET" and path in {
+                f"/projects/{PROJECT}/registration/functions/fixture_upper",
+                f"/projects/{PROJECT}/resources/fixture_udf.py",
+            }:
+                self.respond("<Error><Code>NoSuchObject</Code><Message>Absent</Message></Error>",
+                             status=404, content_type="application/xml")
             elif self.command == "GET" and path.endswith("/registration/functions"):
                 self.xml("<Functions><Function><Alias>fixture_fn</Alias><ClassType>fixture.Udf</ClassType></Function><Marker/></Functions>")
             elif self.command == "GET" and path.endswith("/registration/functions/fixture_fn"):

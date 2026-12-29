@@ -213,9 +213,12 @@ def test_force_treats_maxcompute_raw_literal_content_as_one_value(sql):
         ),
     ],
 )
-def test_force_raw_literal_cannot_hide_a_second_statement(sql):
-    with pytest.raises(ValidationError, match="exactly one executable SQL statement"):
-        _parse_sql_with_hints(sql, force=True)
+def test_raw_literal_cannot_hide_a_second_statement(sql):
+    from maxc_cli.sql.statements import sql_statements
+
+    assert sql_statements(sql)[1:] == ["DROP TABLE hidden"]
+    with pytest.raises(WriteOperationRequiresForceError):
+        _parse_sql_with_hints(sql)
 
 
 def test_force_allows_admin_words_inside_quoted_table_comment():
@@ -272,12 +275,12 @@ def test_force_allows_one_compound_view_or_sql_function_ddl(sql):
 
 
 
-def test_force_compound_ddl_rejects_trailing_statement_after_end():
+def test_compound_ddl_checks_trailing_statement_after_end():
     sql = (
         "CREATE SQL FUNCTION f(@a BIGINT) AS BEGIN @f := @a + 1; END; "
-        "DROP TABLE source;"
+        "SETPROJECT odps.schema.evolution.enable=true;"
     )
-    with pytest.raises(ValidationError, match="exactly one executable SQL statement"):
+    with pytest.raises(FeatureUnavailableError, match="project property"):
         _parse_sql_with_hints(sql, force=True)
 
 
@@ -377,12 +380,21 @@ def test_force_allows_delta_insert_deduplication_hint():
     }
 
 
-def test_parse_sql_with_hints_force_rejects_mixed_statements():
-    with pytest.raises(ValidationError, match="exactly one executable SQL statement"):
-        _parse_sql_with_hints(
-            "SELECT 1; CREATE TABLE t (id BIGINT)",
-            force=True,
-        )
+@pytest.mark.parametrize("change", ["SET odps.default.schema=other", "/* scope */ USE other"])
+def test_script_context_cannot_change_after_first_statement(change):
+    with pytest.raises(ValidationError):
+        _parse_sql_with_hints(f"SELECT 1; {change}; DROP TABLE t", force=True)
+
+
+@pytest.mark.parametrize("sql", [
+    "@x := SELECT 1; INSERT INTO t SELECT * FROM @x",
+    "@x := SELECT 1 INTO t; SELECT * FROM @x",
+    "SELECT 1; SELECT 2 INTO t",
+    "@x := INSERT INTO t SELECT 1; SELECT * FROM @x",
+])
+def test_script_variables_do_not_hide_writes(sql):
+    with pytest.raises(WriteOperationRequiresForceError):
+        _parse_sql_with_hints(sql)
 
 
 def test_parse_sql_with_hints_force_still_validates_set_syntax():

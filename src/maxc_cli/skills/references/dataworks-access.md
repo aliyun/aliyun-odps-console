@@ -4,9 +4,12 @@ For a permission question, give the user the relevant request steps without maki
 
 | Requested read | MaxC command | DataWorks API |
 | --- | --- | --- |
-| Upstream or downstream tables | `catalog table lineage` | [GetMetaTableLineage](https://help.aliyun.com/zh/dataworks/developer-reference/api-dataworks-public-2020-05-18-getmetatablelineage) |
-| Historical task and instance records for a table | `catalog table outputs` | [GetMetaTableOutput](https://help.aliyun.com/zh/dataworks/developer-reference/api-dataworks-public-2020-05-18-getmetatableoutput) |
-| Upstream or downstream fields | `catalog column lineage` | [GetMetaColumnLineage](https://help.aliyun.com/zh/dataworks/developer-reference/api-dataworks-public-2020-05-18-getmetacolumnlineage) |
+| Table production script | `dataworks table code` | GetMetaTableOutput, GetTaskInstance, GetTask. Internal empty history may require GetMetaTableProducingTasks. Node resolution adds ListNodes/GetNode (ListIdeNodes/GetIdeNode internally). |
+| Version list and code | `dataworks node versions/code/diff` | ListSnapshots and GetSnapshot, or GetNode for the development script |
+| Task and instance scripts or changes | `dataworks task code/operations`, `dataworks instance code/operations` | GetTask, GetTaskInstance, ListTaskOperationLogs, ListTaskInstanceOperationLogs |
+| Upstream or downstream tables | `dataworks table lineage` | [GetMetaTableLineage](https://help.aliyun.com/zh/dataworks/developer-reference/api-dataworks-public-2020-05-18-getmetatablelineage) |
+| Historical task and instance records for a table | `dataworks table outputs` | [GetMetaTableOutput](https://help.aliyun.com/zh/dataworks/developer-reference/api-dataworks-public-2020-05-18-getmetatableoutput) |
+| Upstream or downstream fields | `dataworks column lineage` | [GetMetaColumnLineage](https://help.aliyun.com/zh/dataworks/developer-reference/api-dataworks-public-2020-05-18-getmetacolumnlineage) |
 | Workspace discovery and details | `dataworks workspace list/get` | `ListProjectsOfMember` internally or [ListProjects](https://help.aliyun.com/zh/dataworks/developer-reference/api-dataworks-public-2024-05-18-listprojects) for public tenant scope, then `GetProject` |
 | Find tasks and check instances | `dataworks task list`, `dataworks instance list/get` | `ListTasks`, [ListTaskInstances](https://help.aliyun.com/zh/dataworks/developer-reference/api-dataworks-public-2024-05-18-listtaskinstances), `GetTaskInstance` |
 | Direct instance dependencies | `dataworks instance dependencies` | `ListUpstreamTaskInstances` or `ListDownstreamTaskInstances` |
@@ -36,3 +39,7 @@ Use only an approved DataWorks OpenAPI host in `MAXCOMPUTE_DATAWORKS_ENDPOINT`. 
 ## Verify access
 
 Run the requested [catalog](command-patterns.md#trace-a-table-in-dataworks) or [DataWorks](dataworks.md) read with a small first page where applicable. For output history use a known date window. Check `status`, `data.source`, pagination and warnings. A successful empty page confirms only that the page was read. If denied, report the affected operation, sanitized upstream code and request ID. Check API grants separately from workspace and table permissions. A generic HTTP 403 alone does not identify the missing permission.
+
+## Periodic node changes
+
+For requested changes, scope permissions to the workspace and each authorized phase. Node reads use GetIdeNode internally and GetNode on public cloud. Saves need CreateNode or UpdateNode and readback. Offline sync uses a DI development node. Internal publication uses CreateDeployment, GetDeploymentPipeline and ExecDeploymentStage. Public publication uses CreatePipelineRun, GetPipelineRun and ExecPipelineRunStage. Verification also needs GetTask for production. Keep IDE node, deployment and scheduler task identifiers separate.

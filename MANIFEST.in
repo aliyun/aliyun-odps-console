@@ -1,2 +1,3 @@
 recursive-include src/maxc_cli/skills *
 recursive-include scripts *.py
+include scripts/release_e2e/pop_cases.json

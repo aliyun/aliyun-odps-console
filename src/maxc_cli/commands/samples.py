@@ -29,6 +29,9 @@ OPS_REQUEST_EXAMPLES = {
                                "window": _OPS_EXAMPLE_WINDOW, "page": {"limit": 5}},
     "job.top": {"scope": "principal", "metric": "cpu", "window": _OPS_EXAMPLE_WINDOW, "page": {"limit": 5}},
     "job.snapshot": {**_OPS_PROJECT, "window": _OPS_EXAMPLE_WINDOW},
+    "job.quota-usage": {**_OPS_PROJECT, "instanceId": "instance_id"},
+    "job.compare": {**_OPS_PROJECT, "instanceId": "instance_id", "reference": "reference_id"},
+    "quota.distribution": {"quota": {"name": "analytics"}, "at": "2026-12-28T10:00:00+08:00"},
     "job.metrics": {"scope": "principal", "window": _OPS_EXAMPLE_WINDOW, "metrics": ["input_bytes"]},
     "meta.project.users": {**_OPS_PROJECT, "page": {"limit": 10}},
     "auth.check-table-acl": {**_OPS_TABLE, "action": "select"},
@@ -190,6 +193,10 @@ SAMPLES: dict[str, str] = {
         "maxc meta list-functions --project my_proj --prefix normalize_ --limit 20 --json\n"
         "maxc meta list-functions --project my_proj --schema default --limit 20 --json"
     ),
+    "meta.publish-function": (
+        "maxc meta publish-function normalize --project my_proj --schema default "
+        "--class-name norm.Normalize --file norm.py --dry-run --json"
+    ),
     "meta.describe-function": (
         "maxc meta describe-function normalize_phone --project my_proj --json\n"
         "maxc meta describe-function normalize_phone --project my_proj --schema default --json"
@@ -224,6 +231,37 @@ SAMPLES: dict[str, str] = {
         "maxc meta latest-partition default.events --project my_proj --json"
     ),
     "dataworks.column-lineage": "maxc dataworks column-lineage --column-guid odps.my_proj.events.user_id --direction up --json",
+    "dataworks.node.plan": "maxc dataworks node plan --workspace-id 17 --spec-file node.json --json",
+    "dataworks.node.save": "maxc dataworks node save --workspace-id 17 --spec-file node.json --plan-id <plan-id> --force --allow-write --json",
+    "dataworks.column.lineage": "maxc dataworks column lineage --column-guid odps.my_proj.events.user_id --direction up --json",
+    "dataworks.table.outputs": "maxc dataworks table outputs --table-guid odps.my_proj.events --start-date 2026-01-01 --end-date 2026-01-02 --json",
+    "dataworks.table.lineage": "maxc dataworks table lineage events --project my_proj --direction up --json",
+    "dataworks.table.code": "maxc dataworks table code project_name.events --json",
+    "dataworks.task.code": "maxc dataworks task code --task-id 42 --json",
+    "dataworks.task.dependencies": "maxc dataworks task dependencies --task-id 42 --direction up --json",
+    "dataworks.task.operations": "maxc dataworks task operations --task-id 42 --json",
+    "dataworks.instance.code": "maxc dataworks instance code --instance-id 42 --json",
+    "dataworks.instance.operations": "maxc dataworks instance operations --instance-id 42 --json",
+    "dataworks.node.list": "maxc dataworks node list --workspace-id 17 --json",
+    "dataworks.node.dependencies": "maxc dataworks node dependencies --workspace-id 17 --node-id 42 --json",
+    "dataworks.node.code": "maxc dataworks node code --workspace-id 17 --node-id 42 --json",
+    "dataworks.node.versions": "maxc dataworks node versions --workspace-id 17 --node-id 42 --json",
+    "dataworks.node.diff": "maxc dataworks node diff --workspace-id 17 --node-id 42 --from snap1 --to snap2 --json",
+    "dataworks.workflow.list": "maxc dataworks workflow list --workspace-id 17 --json",
+    "dataworks.workflow.get": "maxc dataworks workflow get --workspace-id 17 --workflow-id 42 --json",
+    "dataworks.deployment.list": "maxc dataworks deployment list --workspace-id 17 --json",
+    "dataworks.function.list": "maxc dataworks function list --workspace-id 17 --json",
+    "dataworks.function.get": "maxc dataworks function get --workspace-id 17 --function-id 42 --json",
+    "dataworks.resource.list": "maxc dataworks resource list --workspace-id 17 --json",
+    "dataworks.resource.get": "maxc dataworks resource get --workspace-id 17 --resource-id 42 --json",
+    "dataworks.datasource.list": "maxc dataworks datasource list --workspace-id 17 --json",
+    "dataworks.node.get": "maxc dataworks node get --workspace-id 17 --node-id 42 --json",
+    "dataworks.sync.plan": "maxc dataworks sync plan --workspace-id 17 --spec-file sync.json --json",
+    "dataworks.sync.create": "maxc dataworks sync create --workspace-id 17 --spec-file sync.json --plan-id <plan-id> --force --allow-write --json",
+    "dataworks.deployment.submit": "maxc dataworks deployment submit --workspace-id 17 --node-id 42 --revision <revision> --ack-production --allow-write --json",
+    "dataworks.deployment.status": "maxc dataworks deployment status --workspace-id 17 --deployment-id <id> --json",
+    "dataworks.deployment.resume": "maxc dataworks deployment resume --workspace-id 17 --deployment-id <id> --stage-code DEV --ack-production --allow-write --json",
+    "dataworks.deployment.verify": "maxc dataworks deployment verify --workspace-id 17 --deployment-id <id> --json",
     "dataworks.workspace.list": "maxc dataworks workspace list --tenant --json\nmaxc dataworks workspace list --member-id WB00123 --json",
     "dataworks.workspace.get": "maxc dataworks workspace get --workspace-id 17 --json",
     "dataworks.task.list": "maxc dataworks task list --workspace-id 17 --env Prod --name events --json",

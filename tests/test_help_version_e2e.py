@@ -77,6 +77,9 @@ _TOPLEVEL_COMMAND_MARKER = "  storage               Inspect and manage storage"
         (["catalog", "function", "describe", "--help"],
          ["maxc catalog function describe", "function_name", "--schema"],
          [_TOPLEVEL_COMMAND_MARKER]),
+        (["catalog", "function", "publish", "--help"],
+         ["maxc catalog function publish", "--class-name", "--file", "--sha256", "--dry-run", "--allow-write"],
+         [_TOPLEVEL_COMMAND_MARKER]),
         (["catalog", "cache", "status", "--help"],
          ["maxc catalog cache status", "--build-id", "--schema"],
          [_TOPLEVEL_COMMAND_MARKER]),
@@ -105,6 +108,7 @@ _TOPLEVEL_COMMAND_MARKER = "  storage               Inspect and manage storage"
         "catalog table describe -h (leaf with --schema)",
         "catalog function list --help (bounded discovery)",
         "catalog function describe --help (explicit scope)",
+        "catalog function publish --help (digest-bound creation)",
         "catalog cache status --help (nested build lookup)",
         "job diagnose --help (live JSONL)",
         "--format json query --help (hoist coexists)",
@@ -265,3 +269,12 @@ def test_legacy_job_submit_requires_the_current_write_opt_in() -> None:
     assert result.returncode == 2
     assert envelope["command"] == "job submit"
     assert envelope["error"]["code"] == "WRITE_OPT_IN_REQUIRED"
+
+
+def test_publish_requires_write_opt_in_before_loading_credentials():
+    result = _run([
+        "catalog", "function", "publish", "normalize", "--project", "p", "--schema", "default",
+        "--class-name", "mod.Normalize", "--file", "mod.py", "--sha256", "a" * 64, "--json",
+    ])
+    assert result.returncode == 2
+    assert json.loads(result.stdout)["error"]["code"] == "WRITE_OPT_IN_REQUIRED"

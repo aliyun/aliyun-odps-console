@@ -36,7 +36,9 @@ WITH queries. Every other operation requires explicit user authorization and
 is not a client-side reason to reject an authorized statement.
 
 Verify the exact SQL, SET context, project, schema, target and effect, then
-submit one executable statement at a time with `--force`. MaxCompute owns
+submit the approved statement or entire script once with `--allow-write --force`.
+Keep SETs at the start and use a single execution context. Check the original
+job and affected tables before any retry. MaxCompute owns
 syntax validation and permission checks. The `odps.sql.read.only` hint is not
 injected. A gate error is not permission to infer a write or automatically
 replay a suggested action.

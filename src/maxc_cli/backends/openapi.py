@@ -8,6 +8,7 @@ from ..exceptions import (
     FeatureUnavailableError,
     NotFoundError,
     PermissionDeniedError,
+    TuningTimeoutError,
     ValidationError,
 )
 from .enterprise_tls import merged_ca_bundle_path
@@ -63,9 +64,11 @@ class SignedOpenAPI:
             style=self.style,
             auth_type="AK", req_body_type=request_body_type, body_type=body_type,
         )
+        # TopConsole can poll a historical SQL query for 180 seconds.
+        history = action in _SQL_AI_TUNING_READS
         try:
             result = client.call_api(options, request, RuntimeOptions(
-                autoretry=False, max_attempts=1, connect_timeout=10000, read_timeout=60000,
+                autoretry=False, max_attempts=1, connect_timeout=10000, read_timeout=200_000 if history else 60_000,
                 ca=merged_ca_bundle_path(),
             ))
         except Exception as exc:
@@ -83,6 +86,11 @@ class SignedOpenAPI:
                 context["httpStatus"] = status
             if isinstance(code, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", code):
                 context["sourceCode"] = code
+            if history:
+                from requests.exceptions import Timeout
+
+                if str(status) == "504" or code == "SqlAiTuningStatsTimeout" or isinstance(exc, (Timeout, TimeoutError)):
+                    raise TuningTimeoutError(context=context) from exc
             if self.service == "DataWorks":
                 context.update(provider=self.service, region=self.region)
                 msg = details.get("Message") or details.get("message") if isinstance(details, dict) else None
@@ -91,7 +99,7 @@ class SignedOpenAPI:
                 ):
                     context["sourceMessage"] = " ".join(msg.split())[:512]
                 if msg == "ResourceNotAuthorized.Api" or code == "ResourceNotAuthorized.Api":
-                    raise PermissionDeniedError("DataWorks denied this API read.", context=context) from exc
+                    raise PermissionDeniedError(f"DataWorks denied access to {action}.", context=context) from exc
             if str(status) in {"401", "403"} or code in {"Forbidden", "NoPermission", "AccessDenied", "Unauthorized"}:
                 verb = "modify" if write else "read"
                 raise PermissionDeniedError(f"The current identity cannot {verb} the requested resource.", context=context) from exc
@@ -157,6 +165,15 @@ class SignedOpenAPI:
         if not request_id and isinstance(result, dict):
             headers = {key.lower(): value for key, value in (result.get("headers") or {}).items()}
             request_id = self.provenance(action, headers.get("x-acs-request-id"), service=self.service)["requestId"]
+        if history and isinstance(payload, dict) and (
+            payload.get("errorCode") == "SqlAiTuningStatsTimeout" or str(payload.get("httpCode")) == "504"
+        ):
+            context = self.provenance(action, request_id, service=self.service)
+            if payload.get("errorCode") == "SqlAiTuningStatsTimeout":
+                context["sourceCode"] = payload["errorCode"]
+            if str(payload.get("httpCode")) == "504":
+                context["httpStatus"] = 504
+            raise TuningTimeoutError(context=context)
         self._validate_response(action, payload, request_id)
         if request_id and not payload.get("requestId"):
             payload = {**payload, "requestId": request_id}

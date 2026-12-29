@@ -1,4 +1,4 @@
-"""Read-only DataWorks metadata RPCs. Never reuse the MaxCompute POP host."""
+"""DataWorks metadata and development RPCs. Never reuse the MaxCompute POP host."""
 
 import os
 import re
@@ -34,6 +34,56 @@ def _endpoint(region, internal):
     return f"dataworks.{region}.aliyuncs.com"
 
 
+class DataWorksRequests:
+    """One invocation's request trace and internal account pacing, across API versions."""
+
+    def __init__(self, internal, clock):
+        self.internal = internal
+        self.clock = clock
+        self.sources = []
+        self._next_request = 0.0
+
+    def call(self, api, action, *, query=None, form=None, method="GET", write=False):
+        if self.internal:
+            delay = self._next_request - self.clock.monotonic()
+            if delay > 0:
+                self.clock.sleep(delay)
+        try:
+            result = api.request(
+                action,
+                "/",
+                method=method,
+                query=query,
+                body=form,
+                write=write,
+                binary=False,
+                request_body_type="formData",
+                decimal_text=False,
+            )
+        finally:
+            if self.internal:
+                self._next_request = self.clock.monotonic() + 1.1
+        source = api.provenance(
+            action, result.get("requestId") or result.get("RequestId"), service=api.service
+        )
+        self.sources.append(dict(source, version=api.version))
+        return result
+
+
+def check_output(row, query, source, *, internal):
+    """The public service can omit the literal default schema in an output echo."""
+    guid = query["TableGuid"]
+    parts = guid.split(".")
+    valid = row.get("TableGuid") == guid
+    if not internal and len(parts) == 4 and parts[2] == "default":
+        valid |= row.get("TableGuid") == ".".join((parts[0], parts[1], parts[3]))
+    task = row.get("TaskId")
+    if not valid or not task or ("TaskId" in query and str(task) != str(query["TaskId"])):
+        raise BackendConnectionError(
+            "DataWorks output did not match the requested table or task.", context=source
+        )
+
+
 class DataWorksOpenAPI(SignedOpenAPI):
     def __init__(self, connection, *, internal, action=None):
         region = connection.region_name
@@ -61,12 +111,12 @@ class DataWorksOpenAPI(SignedOpenAPI):
                 if (str(status) in {"401", "403"} or code in ("Forbidden", "AccessDenied", "NoPermission")
                         or message == "ResourceNotAuthorized.Api"):
                     raise PermissionDeniedError(
-                        "DataWorks denied this read. Check API and table permissions for the active identity.",
+                        "DataWorks denied the request. Check API and resource permissions for the active identity.",
                         context=context,
                     )
                 if str(status) == "400":
-                    raise ValidationError("DataWorks rejected the metadata request.", context=context)
-                raise BackendConnectionError("DataWorks rejected the metadata request.", context=context)
+                    raise ValidationError("DataWorks rejected the request.", context=context)
+                raise BackendConnectionError("DataWorks rejected the request.", context=context)
         super()._validate_response(action, payload, request_id)
 
     def read(self, action, params):
@@ -204,6 +254,9 @@ def _record(row, source, request, *, flat=False):
                 "task_name": row.get("TaskName"), "task_type": row.get("TaskType"),
                 "biz_date_ms": row.get("Bizdate"), "run_number": row.get("RunNumber"),
                 "started_at_ms": row.get("StartedTime"), "finished_at_ms": row.get("FinishedTime")}
+    recurrence = row.get("TriggerRecurrence")
+    if isinstance(recurrence, str) and recurrence:
+        instance["trigger_recurrence"] = recurrence
     if dependency:
         instance["dependency_type"] = None if flat else relation
     return instance
