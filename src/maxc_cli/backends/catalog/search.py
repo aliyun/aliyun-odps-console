@@ -25,6 +25,7 @@ import logging
 from hashlib import sha256
 from typing import Any
 
+from ...auth.settings import environment_sts_account_id
 from ...contracts.catalog_endpoint import normalize_catalog_endpoint
 from ...contracts.pagination import source_continuation, source_cursor
 from ...contracts.semantic import SemanticError, namespace_id
@@ -235,7 +236,22 @@ class CatalogMixin:
         if project and not all(char.isascii() and (char.isalnum() or char == "_") for char in project):
             raise ValidationError("The project must be a MaxCompute project identifier.")
         identity, _ = self.whoami_info()
-        namespace = namespace_id(identity.get("semantic_namespace"))
+        verified = identity.get("semantic_namespace")
+        hint = environment_sts_account_id(getattr(self, "resolved_auth", None))
+        if hint is not None:
+            account = namespace_id(hint)
+            if verified is not None:
+                if verified != account:
+                    raise ValidationError("MAXCOMPUTE_ACCOUNT_ID conflicts with the account returned by whoami.")
+                namespace = account
+            else:
+                principal = identity.get("principal_id")
+                if (identity.get("principal_type") not in {"RAM_USER", "RAM_ROLE"} or not principal
+                        or principal in {account, "p4_" + account, "v4_" + account}):
+                    raise ValidationError("Cannot use this identity and MAXCOMPUTE_ACCOUNT_ID for catalog search.")
+                namespace = account
+        else:
+            namespace = namespace_id(verified)
         legacy_scope = ["catalog-search", namespace, self.semantic_endpoint(), project, schema, qualifier, term, limit]
         scope = [*legacy_scope, identity.get("principal_id")]
         try:

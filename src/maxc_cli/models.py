@@ -21,6 +21,7 @@ _CLOUD_ACTION_IDS = frozenset({
     "auth.whoami",
     "meta.cache.build",
     "meta.describe",
+    "meta.publish-function",
     "meta.describe-function",
     "meta.freshness",
     "meta.latest-partition",
@@ -512,8 +513,10 @@ _ACTION_TITLES: 'dict[str, str]' = {
     "job.result": "Fetch job results",
     "job.cancel": "Cancel job",
     "job.diagnose": "Diagnose job",
+    "job.rules": "Read native SQL rules",
     "job.list": "List jobs",
     "meta.describe": "Describe table",
+    "meta.publish-function": "Publish a registered function",
     "meta.describe-function": "Describe registered function",
     "meta.search": "Search tables",
     "meta.search-columns": "Search columns",
@@ -566,6 +569,7 @@ _ACTION_EFFECTS: 'dict[str, str]' = {
     "job.submit": "remote_compute",
     "job.cancel": "remote_write",
     "data.upload": "remote_write",
+    "meta.publish-function": "remote_write",
     "data.download": "local_write",
     "meta.cache.build": "local_write",
     "meta.cache.clear": "local_write",
@@ -698,7 +702,7 @@ def _format_next_action(
             parts.extend(["--project", _shell_arg(project, "<project>")])
         parts.append("--json")
         return _cli_command(*parts)
-    if action in {"job.status", "job.wait", "job.result", "job.cancel", "job.diagnose"}:
+    if action in {"job.status", "job.wait", "job.result", "job.cancel", "job.diagnose", "job.rules"}:
         parts = [
             "job",
             action.split(".", 1)[1],
@@ -706,7 +710,7 @@ def _format_next_action(
         ]
         if project:
             parts.extend(["--project", _shell_arg(project, "<project>")])
-        if action == "job.diagnose":
+        if action in {"job.diagnose", "job.rules"}:
             diagnosis_id = _string_value(data.get("diagnosis_id"))
             if diagnosis_id:
                 parts.extend(["--diagnosis-id", _shell_arg(diagnosis_id, "<diagnosis_id>")])

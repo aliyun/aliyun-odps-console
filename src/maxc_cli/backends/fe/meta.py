@@ -1,5 +1,7 @@
 """Meta-related mixin for OdpsBackend."""
 
+import hashlib
+from io import BytesIO
 from itertools import islice
 from typing import Any
 
@@ -20,6 +22,73 @@ from .namespace import namespace_model, remember_namespace, two_tier_error
 
 class MetaMixin:
     """Mixin providing metadata methods."""
+
+    def inspect_udf(self, *, project, schema, name, class_name, resource, sha256, size):
+        """Compare fresh resource bytes and the complete registration in one explicit scope.
+
+        Args:
+            project: Active MaxCompute project.
+            schema: Active schema in that project.
+            name: Bare function alias.
+            class_name: Expected implementation class.
+            resource: Exact resource filename.
+            sha256: Expected lower-case SHA-256 of the resource bytes.
+            size: Expected byte count.
+
+        Returns:
+            One of absent, uploaded, registered or conflict.
+        """
+        scope = {"project": project, "schema": schema}
+        registered = self.client.exist_function(name, **scope)
+        if not self.client.exist_resource(resource, **scope):
+            return "conflict" if registered else "absent"
+        item = self.client.get_resource(resource, **scope)
+        item.reload()
+        if item.type.value.lower() != resource.rsplit(".", 1)[1] or item.size != size:
+            return "conflict"
+        with item.open("rb") as reader:
+            if hashlib.sha256(reader.read(size + 1)).hexdigest() != sha256:
+                return "conflict"
+        if not registered:
+            return "uploaded"
+        function = self.client.get_function(name, **scope)
+        function.reload()
+        # Match the raw registration like describe_function. The SDK's .resources
+        # accessor caches objects and may resolve references in another project.
+        references = list(object.__getattribute__(function, "_resources") or [])
+        expected = {resource, f"{project}/schemas/{schema}/resources/{resource}"}
+        # FE may omit /schemas/default in an otherwise fully qualified reference.
+        if schema == "default":
+            expected.add(f"{project}/resources/{resource}")
+        if function.class_type != class_name or len(references) != 1 or references[0] not in expected:
+            return "conflict"
+        return "registered"
+
+    def create_udf_resource(self, project, schema, resource, content):
+        """Create a single resource without replacing an existing object.
+
+        Args:
+            project: Verified active project.
+            schema: Verified active schema.
+            resource: Approved Python or JAR resource name.
+            content: The same bytes used for digest verification.
+        """
+        self.client.create_resource(resource, project=project, schema=schema,
+                                    type=resource.rsplit(".", 1)[1], file_obj=BytesIO(content))
+
+    def create_udf(self, project, schema, name, class_name, resource):
+        """Register a function with one verified resource in the same scope.
+
+        Args:
+            project: Verified active project.
+            schema: Verified active schema.
+            name: Approved function alias.
+            class_name: Approved Python or Java implementation class.
+            resource: Resource whose digest was read back.
+        """
+        item = self.client.get_resource(resource, project=project, schema=schema)
+        self.client.create_function(name, project=project, schema=schema,
+                                    class_type=class_name, resources=[item])
 
     def list_functions(
         self,

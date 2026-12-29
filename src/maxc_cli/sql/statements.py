@@ -622,6 +622,17 @@ def _validate_sql_settings(settings: dict[str, str]) -> None:
                 raise ValidationError("odps.default.schema requires one schema identifier.")
 
 
+def is_script_select_assignment(statement: str) -> bool:
+    """Only a job-local @name := SELECT ... is a read, never an arbitrary @ command."""
+    tokens = _sql_lex_tokens(statement)
+    return (
+        len(tokens) >= 4 and tokens[0] == ("@", 0)
+        and re.fullmatch(r"[A-Z_][A-Z_0-9]*", tokens[1][0]) is not None
+        and tokens[2:4] == [(":=", 0), ("SELECT", 0)]
+        and ("INTO", 0) not in tokens
+    )
+
+
 def sql_requires_authorization(sql: str) -> bool:
     """One owner for read-vs-write classification across execution and receipts."""
     from .settings import SettingParser
@@ -634,6 +645,10 @@ def sql_requires_authorization(sql: str) -> bool:
         return True
     for statement in statements:
         operation = detect_operation(statement)
+        if operation == "UNKNOWN" and len(statements) > 1 and is_script_select_assignment(statement):
+            continue
+        if operation in {"SELECT", "WITH"} and ("INTO", 0) in _sql_lex_tokens(statement):
+            return True
         if operation in RESULT_OPERATIONS:
             continue
         operations = executable_operations(statement)
@@ -647,7 +662,7 @@ def enforce_read_only_sql(sql: str, *, force: bool = False) -> None:
     """Require explicit authorization for SQL that is not proven read-only.
 
     The client recognizes read operations; every other operation requires
-    ``force``. Once authorized, one statement and its SET context are passed
+    ``force``. Once authorized, the whole script and its SET context are passed
     unchanged to MaxCompute for syntax validation and permission checks.
     """
     from .settings import SettingParser
@@ -660,24 +675,18 @@ def enforce_read_only_sql(sql: str, *, force: bool = False) -> None:
         )
     _validate_sql_settings(parsed.settings)
     remaining = parsed.remaining_query.strip()
-    if not remaining:
+    statements = split_sql_statements(remaining)
+    if not statements:
         raise ValidationError(
             "SQL query is empty.",
             suggestion="Provide an executable SQL statement via inline text, --file, or --stdin.",
         )
 
-    statements = split_sql_statements(remaining)
     if force:
-        if len(statements) != 1:
-            raise ValidationError(
-                "--force accepts exactly one executable SQL statement.",
-                suggestion=(
-                    "Separate the statements, verify the project, schema, target, "
-                    "and effect, then execute only the exact statement the user authorized."
-                ),
-            )
-        if (detect_operation(statements[0]) == "SETPROJECT"
-                or "SETPROJECT" in executable_operations(statements[0])):
+        if len(statements) > 1 and any(detect_operation(s) in {"USE", "SET"} for s in statements):
+            raise ValidationError("Use one project and schema per script and put SET statements first.")
+        if any(detect_operation(s) == "SETPROJECT" or "SETPROJECT" in executable_operations(s)
+               for s in statements):
             raise FeatureUnavailableError(
                 "SETPROJECT is a project property command, not an executable SQL task; "
                 "MaxC cannot verify or apply it through query or job submission.",
@@ -693,9 +702,8 @@ def enforce_read_only_sql(sql: str, *, force: bool = False) -> None:
         raise WriteOperationRequiresForceError(
             f"SQL operation '{operation}' is not proven read-only and requires explicit authorization and --force.",
             suggestion=(
-                "This error is not authorization. Verify the exact statement, project, "
-                "schema, target, and effect, then submit that one statement with --force "
-                "only after the user approves it."
+                "This error is not authorization. Verify the complete SQL, leading SET context, "
+                "project, schema, targets and effects before submitting with --allow-write --force."
             ),
         )
 

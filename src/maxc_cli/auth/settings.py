@@ -13,11 +13,18 @@ from ..exceptions import (
 
 
 def environment_sts_account_id(auth):
-    """Only consider the account hint alongside a complete environment STS session."""
-    if getattr(auth, "auth_type", None) != "sts_token":
+    """Only consider the account hint alongside a complete environment STS or static-AK session."""
+    auth_type = getattr(auth, "auth_type", None)
+    sources = getattr(auth, "setting_sources", None) or {}
+    if auth_type == "sts_token":
+        required = ("access_id", "secret_access_key", "security_token")
+    elif auth_type == "access_key":
+        if sources.get("security_token") not in (None, "unset"):
+            return None
+        required = ("access_id", "secret_access_key")
+    else:
         return None
-    if not all(auth.setting_sources.get(field) == "environment"
-               for field in ("access_id", "secret_access_key", "security_token")):
+    if not all(sources.get(field) == "environment" for field in required):
         return None
     return os.environ.get("MAXCOMPUTE_ACCOUNT_ID") or None
 

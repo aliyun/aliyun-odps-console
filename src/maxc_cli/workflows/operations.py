@@ -30,6 +30,8 @@ from ..exceptions import (
     PermissionDeniedError,
     ValidationError,
 )
+from . import job_observation
+from .job_anomaly import list_anomalies
 from .job_diagnosis import normalize_scene_results
 from .operation_details import SOURCES as DETAIL_SOURCES
 from .operation_details import (
@@ -381,6 +383,10 @@ class OperationWorkflows:
                     request = {**request, "nickname": quota.nickname}
             return read_details(api, operation, request)
         detail_readers = {
+            "job_quota_usage": job_observation.quota_usage,
+            "quota_distribution": job_observation.distribution,
+            "project_snapshot_get": job_observation.project_snapshot,
+            "job_compare": lambda api, req: job_observation.compare(api, req, self._ops_job_info),
             "quota_ha_restore_plan": plan_quota_ha_restore,
             "tunnel_detail_get": read_tunnel_detail,
             "storage_trend_get": read_storage_trend,
@@ -392,6 +398,7 @@ class OperationWorkflows:
             return detail_readers[operation](OperationSources(self), request)
         readers = {
             "job_runs_list": self._list_job_runs, "job_history_list": self._ops_jobs,
+            "job_anomaly_list": self._ops_job_anomaly,
             "job_top_list": self._ops_jobs, "job_snapshot_list": self._ops_job_snapshot, "job_count": self._ops_job_count,
             "job_rule_check": self._ops_job_evidence, "job_execution_evidence_get": self._ops_job_evidence,
             "job_metrics_query": self._ops_metrics, "quota_metrics_query": self._ops_metrics,
@@ -625,6 +632,24 @@ class OperationWorkflows:
                         scope="principal" if principal else {"project": project, "quota": quota})
         return data
 
+    def _ops_job_anomaly(self, api, _operation, request):
+        fields(request, ("project", "scope", "quota", "instanceIds", "status", "types", "orderBy",
+                         "asc", "window", "page"))
+        project = short_name(request["project"]) if "project" in request else None
+        quota = None
+        if "quota" in request:
+            quota = path_id(fields(request["quota"], ("name",)).get("name"))
+            if "," in quota:
+                raise ValidationError("Use one exact Quota nickname.")
+        if project or quota:
+            if "scope" in request:
+                raise ValidationError("Use principal scope alone.")
+        elif request.get("scope") != "principal":
+            raise ValidationError("Specify a project, Quota nickname or explicit principal scope.")
+        start, end = time_window(request.get("window"))
+        limit, cursor = page(request.get("page"))
+        return list_anomalies(api, request, project, quota, start, end, limit, cursor)
+
     def _ops_job_count(self, api, _operation, request):
         fields(request, ("scope", "project", "window", "statuses", "source"))
         project = short_name(request["project"]) if "project" in request else None
@@ -810,6 +835,10 @@ class OperationWorkflows:
             context["status"] = status
         for key in ("startTime", "endTime"):
             if type(value.get(key)) is int and value[key] > 0:
+                context[key] = value[key]
+        # These are current positions. Terminated jobs may report zeros even after waiting.
+        for key in ("queueLength", "waitingPosition"):
+            if type(value.get(key)) is int and value[key] >= 0:
                 context[key] = value[key]
         start, end = context.get("startTime"), context.get("endTime")
         if start is not None and end is not None and end >= start:
@@ -1479,14 +1508,17 @@ class OperationWorkflows:
         )
 
     def _ops_metrics(self, api, operation, request):
-        fields(request, ("project", "quota", "scope", "window", "metrics", "grain", "filters", "summary"))
+        compute = operation == "quota_metrics_query"
+        extra = ("aggregation", "interval", "threshold") if compute else ()
+        fields(request, ("project", "quota", "scope", "window", "metrics", "grain", "filters", "summary", *extra))
         job = operation == "job_metrics_query"
         tunnel = operation == "tunnel_metrics_query"
         if "summary" in request and (job or type(request["summary"]) is not bool):
             raise ValidationError("Summary must be a boolean and is available for compute Quota and Tunnel metrics.")
         summary = request.get("summary", False)
         shared_tenant = None
-        start, end = time_window(request.get("window"), max_days=3 if request.get("grain") == "minute" else 7)
+        strategy, interval, threshold = job_observation.metric_options(request) if compute else ("max", None, None)
+        start, end = time_window(request.get("window"), max_days=3 if interval or request.get("grain") == "minute" else 7)
         project = short_name(request["project"]) if "project" in request else None
         quota = quota_ref(request["quota"]) if "quota" in request else None
         if job:
@@ -1559,15 +1591,15 @@ class OperationWorkflows:
                     body = {"nickname": parent["name"] if parent else name}
                     if parent:
                         body["subQuotaNickname"] = name
-                    if request.get("grain") == "minute":
-                        body["interval"] = 60
+                    if interval:
+                        body["interval"] = interval
                     category, action = "quota", "QueryQuotaMetric"
                 data, origin = api.maxcompute(action, f"/api/v1/observations/{category}/{item}", method="POST", body=body,
-                                              query={"startTime": start, "endTime": end - 1, "strategy": "max"})
+                                              query={"startTime": start, "endTime": end - 1, "strategy": strategy})
                 metric = item
             if (data.get("name") != metric or type(data.get("period")) is not int or data["period"] <= 0
                     or job and data.get("category") != "job" or not job and data["period"] not in {60, 300, 900, 1800}
-                    or request.get("grain") == "minute" and data["period"] != 60):
+                    or interval and data["period"] != interval):
                 raise BackendConnectionError("Metric identity or sampling period differs from the request.")
             units = set()
             job_series = []
@@ -1613,10 +1645,15 @@ class OperationWorkflows:
                             "last": samples[-1] if samples else None,
                             "min": min(samples, key=lambda point: point[1]) if samples else None,
                             "max": max(samples, key=lambda point: point[1]) if samples else None,
-                            "bucketAggregation": "max", "timestampUnit": "unix_seconds",
+                            "bucketAggregation": strategy, "timestampUnit": "unix_seconds",
                         }
+                        if compute:
+                            value["statistics"] = job_observation.statistics(
+                                samples, data["period"], start, end, threshold)
                     else:
                         value["samples"] = samples
+                    if compute:
+                        value["bucketAggregation"] = strategy
                     series.append(value)
             if job:
                 if len(units) > 1:

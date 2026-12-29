@@ -30,7 +30,7 @@ maxc auth whoami --json
 
 省略 `--namespace` 时，MaxC 优先使用 `whoami` 确认的主账号 ID。RAM 用户和角色的主体 ID（包括纯数字、`p4_数字` 和 `v4_数字`）只能标识调用者。不能把主体 ID 或 `tenant get --json` 返回的租户 ID 当作主账号。
 
-如果宿主通过环境变量提供完整的 STS 临时凭据，可以在同一进程环境中设置 `MAXCOMPUTE_ACCOUNT_ID`，值为已独立核实的主账号 UID。语义包命令在 RAM 主体缺少主账号信息时用它选择 namespace。该值不授予权限，与已确认的主账号或显式 `--namespace` 冲突时命令会停止。没有该变量且无法自动识别时，可以用 `--namespace` 指定已核实的主账号 ID。
+如果宿主通过环境变量提供完整的 STS 临时凭据或完整的静态 AK/SK（未设置 `security_token`），可以在同一进程环境中设置 `MAXCOMPUTE_ACCOUNT_ID`，值为已独立核实的主账号 UID。语义包命令与 `catalog table search` 在 RAM 主体缺少主账号信息时用它选择 namespace。该值不授予权限，与已确认的主账号或显式 `--namespace` 冲突时命令会停止。没有该变量且无法自动识别时，可以用 `--namespace` 指定已核实的主账号 ID。
 
 ## 从 dbt 生成提案
 

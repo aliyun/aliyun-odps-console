@@ -94,7 +94,7 @@ def register(subparsers):
         "--force",
         action="store_true",
         default=False,
-        help="Allow one explicitly authorized non-read SQL statement (never inferred from a read request)",
+        help="Allow the entire explicitly authorized SQL input, including every statement in a script",
     )
     query_parser.set_defaults(handler=_handle_query)
 

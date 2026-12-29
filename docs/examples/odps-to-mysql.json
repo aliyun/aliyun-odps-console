@@ -1,0 +1,49 @@
+{
+  "kind": "Node",
+  "spec": {
+    "nodes": [
+      {
+        "inputs": {
+          "nodeOutputs": [
+            {
+              "artifactType": "NodeOutput",
+              "data": "demo.root"
+            }
+          ]
+        },
+        "instanceMode": "T+1",
+        "name": "daily_export",
+        "outputs": {
+          "nodeOutputs": [
+            {
+              "artifactType": "NodeOutput",
+              "data": "demo.daily_export"
+            }
+          ]
+        },
+        "owner": "123456",
+        "recurrence": "Pause",
+        "rerunMode": "Allowed",
+        "rerunTimes": 0,
+        "runtimeResource": {
+          "resourceGroup": "demo_schedule_group"
+        },
+        "script": {
+          "path": "demo/daily_export",
+          "runtime": {
+            "command": "DI",
+            "commandTypeId": 23
+          },
+          "content": "{\"type\":\"job\",\"version\":\"2.0\",\"steps\":[{\"name\":\"Reader\",\"category\":\"reader\",\"stepType\":\"odps\",\"parameter\":{\"datasource\":\"demo_odps\",\"table\":\"daily_source\",\"partition\":[\"ds=${bizdate}\"],\"column\":[\"id\",\"name\"]}},{\"name\":\"Writer\",\"category\":\"writer\",\"stepType\":\"mysql\",\"parameter\":{\"datasource\":\"demo_mysql\",\"table\":\"daily_target\",\"column\":[\"id\",\"name\"],\"writeMode\":\"insert\"}}],\"setting\":{\"speed\":{\"concurrent\":1},\"errorLimit\":{\"record\":0}},\"order\":{\"hops\":[{\"from\":\"Reader\",\"to\":\"Writer\"}]}}"
+        },
+        "trigger": {
+          "cron": "00 00 03 * * ?",
+          "cycleType": "Daily",
+          "timezone": "Asia/Shanghai",
+          "type": "Scheduler"
+        }
+      }
+    ]
+  },
+  "version": "1.1.0"
+}

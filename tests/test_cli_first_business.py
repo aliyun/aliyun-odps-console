@@ -66,8 +66,8 @@ def test_ops_uses_the_explicit_pop_host(monkeypatch, pre_prefix, endpoint_env):
     assert sdk.call_count == 2
 
 
-@pytest.mark.parametrize("supports_links", [True, False])
-def test_logview_save_keeps_the_original_attachment_and_source(monkeypatch, tmp_path, supports_links):
+@pytest.mark.parametrize("supports_links,matching_queue", [(True, True), (False, True), (True, False)])
+def test_logview_save_keeps_the_original_attachment_and_source(monkeypatch, tmp_path, supports_links, matching_queue):
     if not supports_links:
         monkeypatch.setattr("maxc_cli.cli.os.link", Mock(side_effect=OSError(errno.ENOTSUP, "hard links unavailable")))
     backend = SimpleNamespace(
@@ -76,7 +76,14 @@ def test_logview_save_keeps_the_original_attachment_and_source(monkeypatch, tmp_
     )
     client = Mock()
     instance = "20261203012345678fixture"
-    raw = json.dumps({"version": "2", "basicModel": {"instanceId": instance}}).encode()
+    raw = json.dumps({
+        "version": "2", "basicModel": {"id": instance, "projectName": "fix_project", "regionId": "cn-shanghai"},
+        "extraInfoModel": {"queueingInfo": {"properties": {"members": {
+            "instanceId": {"value": instance if matching_queue else "other"},
+            "taskStartTime": {"value": "1796236371000"}, "fuxiFirstResAssignTime": {"value": 1796236382000},
+            "queueLength": {"value": 0}, "waitPos": None, "executorHost": "private",
+        }}}},
+    }).encode()
     client.return_value.call_api.return_value = {
         "body": raw, "statusCode": 200, "headers": {
             "Content-Type": "application/octet-stream",
@@ -102,6 +109,13 @@ def test_logview_save_keeps_the_original_attachment_and_source(monkeypatch, tmp_
     receipt = json.loads(output.getvalue())
     assert receipt["data"]["source"]["requestId"] == "fixture-receipt"
     assert receipt["data"]["bytes"] == len(raw)
+    if matching_queue:
+        assert receipt["data"]["queueing"] == {
+            "source": "extraInfoModel.queueingInfo.properties", "taskStartTime": "1796236371000",
+            "fuxiFirstResAssignTime": 1796236382000, "queueLength": 0,
+        }
+    else:
+        assert "queueing" not in receipt["data"]
     with pytest.raises(ValidationError, match="already exists"):
         _handle_job_logview_save(app, args, StringIO())
     assert client.return_value.call_api.call_count == 1
@@ -496,6 +510,29 @@ def test_catalog_search_resumes_old_source_cursor_and_rejects_missing_new_state(
     empty._account_catalog_request.assert_not_called()
 
 
+def test_catalog_search_uses_environment_account_for_ram_identity(tmp_path, monkeypatch):
+    sales = {"name": "namespaces/123456/projects/p/schemas/s/tables/sales"}
+    backend = catalog_backend(tmp_path, [{"entries": [sales]}])
+    backend.whoami_info = lambda: (
+        {"principal_id": "p4_987", "principal_type": "RAM_USER", "semantic_namespace": None},
+        [],
+    )
+    backend.resolved_auth = SimpleNamespace(
+        auth_type="access_key",
+        setting_sources={"access_id": "environment", "secret_access_key": "environment", "security_token": "unset"},
+    )
+    monkeypatch.setenv("MAXCOMPUTE_ACCOUNT_ID", "123456")
+    rows, cursor = backend.catalog_search_page("sales", limit=5)
+    assert [row["qualified_name"] for row in rows] == ["p.s.sales"]
+    assert cursor is None
+    assert backend._account_catalog_request.call_args.args[:2] == (
+        "POST", "/api/catalog/v1alpha/namespaces/123456:search",
+    )
+    monkeypatch.setenv("MAXCOMPUTE_ACCOUNT_ID", "987")
+    with pytest.raises(ValidationError):
+        backend.catalog_search_page("sales", limit=5)
+
+
 def test_metadata_batch_and_source_job_runs_keep_their_envelope_shape():
     data = {"items": [{"sections": {}, "errors": {"definition": {"code": "PERMISSION_DENIED"}}}], "complete": False}
     envelope = Envelope(command="meta.describe", status="success", data=data)
@@ -860,6 +897,7 @@ def test_job_instance_evidence_uses_bound_logview_without_returning_job_content(
         maxcompute=Mock(return_value=(
             {"id": instance, "projectName": project, "regionId": "cn-shanghai",
              "status": "Success", "startTime": 1796236371000, "endTime": 1796236382000, "latency": 10999,
+             "queueLength": 0, "waitingPosition": 2,
              "command": "private SQL payload", "userName": "private owner payload"},
             {"requestId": "source-id"},
         )),
@@ -876,7 +914,7 @@ def test_job_instance_evidence_uses_bound_logview_without_returning_job_content(
         "instanceId": instance, "project": project, "region": "cn-shanghai", "parserType": "SQL",
         "timeUnit": "epoch_milliseconds", "status": "Success",
         "startTime": 1796236371000, "endTime": 1796236382000,
-        "wallClockMs": 11000, "sourceLatencyMs": 10999,
+        "wallClockMs": 11000, "sourceLatencyMs": 10999, "queueLength": 0, "waitingPosition": 2,
     }
     api.maxcompute.return_value[0]["endTime"] = 1796236370000
     inconsistent = OperationWorkflows()._ops_job_evidence(api, "job_execution_evidence_get", request)
@@ -949,6 +987,7 @@ def test_logview_timeline_retains_only_timestamped_stages_and_the_requested_limi
     instance = "20261202183251616gwv2rlrne29"
     payload = {"id": instance, "projectName": "fixture", "regionId": "cn-shanghai",
                "status": "Success", "startTime": 1796236371000, "endTime": 1796236382000,
+               "queueLength": 5, "waitingPosition": None,
                "subStatus": [{"description": "Incomplete stage", "startTime": "2026-12-03 02:32:51"},
                              {"description": "Waiting for scheduling", "startTime": timestamp, "reserved": "private"},
                              {"description": "Waiting for execution", "startTime": timestamp}]}
@@ -959,6 +998,7 @@ def test_logview_timeline_retains_only_timestamped_stages_and_the_requested_limi
     result = OperationWorkflows()._ops_job_evidence(api, "job_execution_evidence_get", request)
     assert result["timeline"] == [{"name": "Waiting for scheduling", "startTime": timestamp}]
     assert result["provenance"]["requestId"] == "timeline-id"
+    assert result["instance"]["queueLength"] == 5 and "waitingPosition" not in result["instance"]
     assert result["coverage"] == {"complete": True, "timelineSourceCount": 3, "timelineReturned": 1}
     api.read.reset_mock()
     with pytest.raises(ValidationError):
@@ -2417,6 +2457,26 @@ def test_exact_table_metadata_binds_schema_and_keeps_source_receipt():
     }
 
 
+@pytest.mark.parametrize("project", ["bird", "SYSTEM_CATALOG", "system_catalog"])
+def test_role_object_acl_always_uses_fe(project):
+    from maxc_cli.workflows.operation_details import read_details
+
+    client = Mock()
+    client.execute_security_query.return_value = {"ACL": {"role/analyst": [{"Action": ["Select"]}]}}
+    api = OperationSources(SimpleNamespace(client=client, settings={"region_name": "cn-shanghai"}))
+    api._request = Mock(side_effect=AssertionError("Object ACL must not call POP"))
+    result = read_details(api, "audit_details_get", {
+        "section": "role-object-acl", "project": project, "roleName": "analyst",
+        "objectType": "table", "objectName": "events",
+    })
+
+    client.execute_security_query.assert_called_once_with(
+        "SHOW GRANTS FOR ROLE `analyst` ON table `events`", project=project,
+    )
+    assert result["value"] == {"actions": ["Select"]}
+    assert result["provenance"]["provider"] == "MaxCompute FE"
+
+
 def test_exact_schema_table_role_acl_only_returns_matching_direct_grants():
     from maxc_cli.workflows.operation_details import read_details
 
@@ -2514,6 +2574,7 @@ def test_ops_and_query_discovery_describe_their_real_sources_and_effects():
                    for effect in commands[public_name(command)]["effects"])
     for command, source in (
         ("job.count", "maxcompute_job_status_counts"), ("job.top", "maxcompute_ranked_jobs"),
+        ("job.anomaly.list", "maxcompute_job_anomalies"),
         ("job.snapshot", "maxcompute_job_resource_snapshots"),
         ("optimize.sql.stats", "maxcompute_sql_ai_tuning"),
         ("auth.check-table-acl", "maxcompute_table_select_acl"), ("auth.trusted-projects", "maxcompute_trusted_projects"),
@@ -2664,11 +2725,13 @@ def test_offline_knowledge_commands_are_not_accepted(args):
     assert result.value.code == 2
 
 
-def test_dataworks_lineage_is_only_exposed_through_the_catalog():
+def test_dataworks_lineage_retains_catalog_compatibility():
     parser = build_parser()
     commands = {row["command"] for row in _command_manifest(parser)["commands"]}
     assert "meta.lineage" not in commands
-    assert {"catalog.table.lineage", "catalog.table.outputs"} <= commands
+    assert {"catalog.table.lineage", "catalog.table.outputs", "catalog.column.lineage"} <= commands
+    assert {"dataworks.table.lineage", "dataworks.table.outputs", "dataworks.column.lineage"} <= commands
+    assert "dataworks.table.code" in commands and "catalog.table.code" not in commands
     with pytest.raises(SystemExit) as error:
         parser.parse_args(["meta", "lineage", "--stdin", "--json"])
     assert error.value.code == 2

@@ -103,6 +103,13 @@ class MaxCError(Exception):
                 prefix += f" --user-agent {rendered_user_agent}"
             return f"{prefix} {' '.join(parts)}"
 
+        if self.error_code == "PERMISSION_DENIED" and (self.context or {}).get("provider") == "DataWorks":
+            return [
+                "Check the active DataWorks identity, region and workspace.",
+                "Verify the OpenAPI grant for the action in the error context and the workspace role.",
+                "Inspect the original operation before repeating any write.",
+            ]
+
         if (self.context or {}).get("metadata_kind") == "function":
             if self.error_code == "PERMISSION_DENIED":
                 return [
@@ -167,7 +174,7 @@ class MaxCError(Exception):
             "WRITE_OPERATION_REQUIRES_FORCE": [
                 "This error is not authorization to write.",
                 "If the user explicitly requested the exact non-read SQL, verify its project, schema, target, and effect.",
-                "Submit that one statement with --force; never combine writes or infer one from a read request.",
+                "Submit only the approved statement or complete script with --allow-write --force.",
             ],
             "UNSUPPORTED_SQL_OPERATION": [
                 "Use SELECT, SHOW, DESC, DESCRIBE, EXPLAIN, or a WITH query whose outer statement is read-only.",
@@ -223,6 +230,18 @@ class FeatureUnavailableError(MaxCError):
 class BackendConnectionError(MaxCError):
     error_code = "BACKEND_CONNECTION_ERROR"
     recoverable = True
+
+
+class TuningTimeoutError(BackendConnectionError):
+    error_code = "SQL_AI_TUNING_TIMEOUT"
+    recoverable = False
+
+    def __init__(self, *, context):
+        super().__init__(
+            "SQL AI Tuning history timed out. The remote query may still be running. "
+            "Do not repeat this request in the current run.",
+            context=context,
+        )
 
 
 class UploadCommitOutcomeUnknownError(MaxCError):

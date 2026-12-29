@@ -80,7 +80,12 @@ OPS_READ_ROUTES: dict[str, tuple[tuple[str, ...], ...]] = {
         _action("GetOperationHistory"),
         _action("GetSubStatusHistory"),
     ),
+    "job_quota_usage": (_action("GetJobAnalyzeQuotaUsage"),),
+    "job_compare": (_action("GetJobInfo"),),
+    "quota_distribution": (_action("GetJobAnalyzeQuotaDistribution"),),
+    "project_snapshot_get": (("pop", "GetProject"),),
     "job_metrics_query": (_action("ListJobMetric"),),
+    "job_anomaly_list": (_action("ListAnomalyJobInfos"),),
     "job_snapshot_list": (_action("ListJobSnapshotInfos"),),
     "job_top_list": (_action("ListJobInfos"),),
     "mv_observations_list": (_action("ListMaterializedViews"),),
@@ -106,6 +111,7 @@ OPS_READ_ROUTES: dict[str, tuple[tuple[str, ...], ...]] = {
     "quota_metrics_query": (_action("QueryQuotaMetric"),),
     "sql_ai_tuning_read": (
         _action("GetSqlAiTuningStats"),
+        _action("GetMaxAgentQuotaUsageDetailStatistics"),
         _action("GetSqlAiTuningSavingsRanking"),
         _action("ListSqlAiTuningTopJobs"),
     ),
@@ -131,6 +137,37 @@ OPS_READ_ROUTES: dict[str, tuple[tuple[str, ...], ...]] = {
 COMMAND_PLANES: dict[str, frozenset[str]] = {
     "agent.mcp.serve": frozenset({MCP}),
     "catalog.column.lineage": frozenset({DATAWORKS}),
+    "dataworks.node.plan": frozenset({DATAWORKS}),
+    "dataworks.node.save": frozenset({DATAWORKS}),
+    "dataworks.column.lineage": frozenset({DATAWORKS}),
+    "dataworks.table.outputs": frozenset({DATAWORKS}),
+    "dataworks.table.lineage": frozenset({DATAWORKS}),
+    "dataworks.table.code": frozenset({DATAWORKS}),
+    "dataworks.task.code": frozenset({DATAWORKS}),
+    "dataworks.task.dependencies": frozenset({DATAWORKS}),
+    "dataworks.task.operations": frozenset({DATAWORKS}),
+    "dataworks.instance.code": frozenset({DATAWORKS}),
+    "dataworks.instance.operations": frozenset({DATAWORKS}),
+    "dataworks.node.list": frozenset({DATAWORKS}),
+    "dataworks.node.dependencies": frozenset({DATAWORKS}),
+    "dataworks.node.code": frozenset({DATAWORKS}),
+    "dataworks.node.versions": frozenset({DATAWORKS}),
+    "dataworks.node.diff": frozenset({DATAWORKS}),
+    "dataworks.workflow.list": frozenset({DATAWORKS}),
+    "dataworks.workflow.get": frozenset({DATAWORKS}),
+    "dataworks.deployment.list": frozenset({DATAWORKS}),
+    "dataworks.function.list": frozenset({DATAWORKS}),
+    "dataworks.function.get": frozenset({DATAWORKS}),
+    "dataworks.resource.list": frozenset({DATAWORKS}),
+    "dataworks.resource.get": frozenset({DATAWORKS}),
+    "dataworks.datasource.list": frozenset({DATAWORKS}),
+    "dataworks.node.get": frozenset({DATAWORKS}),
+    "dataworks.sync.plan": frozenset({DATAWORKS}),
+    "dataworks.sync.create": frozenset({DATAWORKS}),
+    "dataworks.deployment.submit": frozenset({DATAWORKS}),
+    "dataworks.deployment.status": frozenset({DATAWORKS}),
+    "dataworks.deployment.resume": frozenset({DATAWORKS}),
+    "dataworks.deployment.verify": frozenset({DATAWORKS}),
     "dataworks.workspace.list": frozenset({DATAWORKS}),
     "dataworks.workspace.get": frozenset({DATAWORKS}),
     "dataworks.task.list": frozenset({DATAWORKS}),
@@ -146,8 +183,10 @@ COMMAND_PLANES: dict[str, frozenset[str]] = {
     "catalog.table.outputs": frozenset({DATAWORKS}),
     "job.diagnose": frozenset({ODPS, MCP}),
     "job.logview.save": frozenset({POP}),
+    "job.rules": frozenset({POP}),
     "knowledge.ask": frozenset({MCP}),
     "knowledge.search": frozenset({MCP}),
+    "project.get": frozenset({ODPS, POP}),
     "project.enable-schema": frozenset({ODPS, POP}),
     "quota.analysis.assess": frozenset({POP}),
     "quota.analysis.demand": frozenset({POP}),
@@ -252,6 +291,8 @@ def _route_planes(route: tuple[str, ...]) -> frozenset[str]:
     kind = route[0]
     if kind == "action":
         return frozenset({_action_plane(route[1])})
+    if kind == "pop":
+        return frozenset({POP})
     if kind == "bss":
         return frozenset({BSS})
     if kind == "client":

@@ -319,3 +319,60 @@ def test_invalid_filters_do_not_widen_query(scenario, command, options):
     with pytest.raises(ValidationError):
         dataworks.dataworks_read(app, command, DataWorksQuery(**options))
     request.assert_not_called()
+
+
+@pytest.mark.parametrize("recurrence", ["RealtimeDeprecated", "Normal", None])
+@pytest.mark.parametrize("operation", ["get", "list"])
+def test_expired_instance_is_not_execution_evidence(scenario, recurrence, operation):
+    app, request = scenario
+    row = {"Id": 1001, "TaskId": 42, "ProjectId": 17, "Status": "Success", "ProjectEnv": "Prod",
+           "Bizdate": 1797264000000, "TriggerRecurrence": recurrence}
+    if operation == "get":
+        request.return_value = {"TaskInstance": row}
+        opts = DataWorksQuery(instance_id=1001)
+    else:
+        request.return_value = {"PagingInfo": {"TaskInstances": [row], "PageNumber": 1,
+                                               "PageSize": 1, "TotalCount": 1}}
+        opts = DataWorksQuery(workspace_id=17, env="Prod", biz_date="2026-12-15", task_id=42, limit=1)
+    result = dataworks.dataworks_read(app, "dataworks.instance." + operation, opts)
+    data = result.data["instance"] if operation == "get" else result.data["instances"][0]
+    assert data["status"] == "Success" and data.get("trigger_recurrence") == recurrence
+    assert any("RealtimeDeprecated" in w and "1001" in w for w in result.agent_hints.warnings) == (
+        recurrence == "RealtimeDeprecated"
+    )
+
+
+def test_public_output_accepts_only_default_schema_elision(scenario):
+    app, request = scenario
+    record = {"TableGuid": GUID, "TaskId": "42", "TaskInstanceId": 71}
+    request.return_value = {
+        "Data": {"PageNumber": 1, "PageSize": 1, "TotalCount": 1, "DataEntityList": [record]}
+    }
+    opts = dict(SCOPE, table=None, guid="odps.demo.default.events")
+    result = dataworks.table_outputs(app, **DATES, **opts)
+    assert result.data["table_guid"] == opts["guid"]
+    assert request.call_args.kwargs["query"]["TableGuid"] == opts["guid"]
+    with pytest.raises(BackendConnectionError):
+        dataworks.table_outputs(app, **DATES, **dict(opts, guid="odps.demo.sales.events"))
+
+
+@pytest.mark.parametrize("action", ["lineage", "outputs"])
+def test_dataworks_qualified_name_overrides_only_implicit_project(scenario, action):
+    app, request = scenario
+    request.return_value = {
+        "Data": {
+            "PageNumber": 1,
+            "PageSize": 1,
+            "TotalCount": 0,
+            "HasNext": False,
+            "DataEntityList": [],
+        }
+    }
+    read = getattr(dataworks, "table_" + action)
+    options = dict(SCOPE, table="another.events", command="dataworks.table." + action)
+    options.update(DATES if action == "outputs" else {"direction": "up"})
+    with pytest.raises(ValidationError):
+        read(app, **dict(options, project="demo"))
+    request.assert_not_called()
+    assert read(app, **options).data["table_guid"] == "odps.another.events"
+    assert request.call_args.kwargs["query"]["TableGuid"] == "odps.another.events"

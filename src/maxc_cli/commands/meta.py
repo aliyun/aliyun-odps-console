@@ -19,7 +19,8 @@ from ..exceptions import ValidationError
 from ..models import Envelope
 from ..presentation.results import _emit_envelope, _is_json_mode
 from ..workflows.tenant_settings import EXPOSURE_ACKNOWLEDGEMENTS, TENANT_SETTING_KEYS
-from .contracts import CommandContract, _manifest_effect
+from .contracts import CommandContract, _manifest_condition, _manifest_effect
+from .dw_inspect import register_table_reads
 from .semantic_options import add_annotation_options, annotation_fields
 from .vector_options import add_vector_options, vector_request
 
@@ -121,6 +122,33 @@ def register(subparsers):
     meta_function.add_argument("--json", action="store_true", help="Output as JSON envelope")
     meta_function.set_defaults(handler=_handle_meta_describe_function)
 
+    publish = _make_parser(
+        meta_subparsers, "publish-function", "meta.publish-function",
+        help="Create one Python or Java function and its resource without replacing existing objects",
+    )
+    publish.add_argument("function_name", help="Bare function alias")
+    # --project normally changes the connection before dispatch. Here it asserts the active scope.
+    publish.add_argument("--project", dest="publish_project", metavar="PROJECT", required=True,
+                         help="Must match the active project")
+    publish.add_argument("--schema", required=True, help="Must match the active schema (default if unset)")
+    publish.add_argument("--class-name", required=True, help="module.Class for Python or package.Class for Java")
+    publish.add_argument("--file", required=True, help="A .py or .jar filename in this directory, up to 16 MiB")
+    publish.add_argument("--sha256", help="Approved lower-case SHA-256 from preflight, required for writes")
+    publish.add_argument("--dry-run", action="store_true", help="Read the source and remote state without writing")
+    publish.add_argument("--json", action="store_true", help="Output as JSON envelope")
+    publish.set_defaults(handler=_handle_publish_function, maxc_contract=CommandContract(
+        write_opt_in=lambda args: not args.dry_run,
+        effects=lambda: [
+            _manifest_effect("local", "read", "input_file"),
+            _manifest_effect("remote", "read", "maxcompute_function_metadata"),
+            _manifest_effect("remote", "read", "maxcompute_resource"),
+            _manifest_effect("remote", "create", "maxcompute_resource",
+                             when=_manifest_condition("dry_run", equals=False), confirmation="--sha256"),
+            _manifest_effect("remote", "create", "maxcompute_function",
+                             when=_manifest_condition("dry_run", equals=False), confirmation="--sha256"),
+        ],
+    ))
+
     meta_search = _make_parser(meta_subparsers, "search", "meta.search", help="Search tables")
     meta_search.add_argument("keyword", help="Search keyword")
     meta_search.add_argument("--schema", help="Schema name (overrides session default)")
@@ -184,24 +212,7 @@ def register(subparsers):
     meta_freshness.add_argument("--json", action="store_true", help="Output as JSON envelope")
     meta_freshness.set_defaults(handler=_handle_meta_freshness)
 
-    lineage = _make_parser(meta_subparsers, "lineage", "meta.lineage",
-                           help="Read one page of upstream or downstream tables from DataWorks.")
-    lineage.add_argument("--direction", choices=("up", "down"), required=True, help="Read upstream or downstream tables")
-    outputs = _make_parser(meta_subparsers, "outputs", "meta.outputs",
-                           help="Read DataWorks table output history for a date range, without reading rows.")
-    outputs.add_argument("--start-date", required=True, help="Start date (YYYY-MM-DD)")
-    outputs.add_argument("--end-date", required=True, help="End date (YYYY-MM-DD)")
-    outputs.add_argument("--task-id", help="Filter by DataWorks scheduling task ID")
-    for parser, target in ((lineage, "dataworks_table_lineage"), (outputs, "dataworks_table_outputs")):
-        parser.add_argument("table_name", nargs="?", metavar="[table_name]", help="Two-tier MaxCompute table name or project.table")
-        parser.add_argument("--project", help="MaxCompute project for the table name")
-        parser.add_argument("--table-guid", help="Exact ODPS table GUID from DataWorks, instead of a name and project")
-        parser.add_argument("--limit", type=positive_int, default=10, help="Page size (1-100, default 10)")
-        parser.add_argument("--cursor", help="Use the next_cursor from the same query, region and page size")
-        parser.add_argument("--json", action="store_true", help="Emit the v2 JSON envelope")
-        parser.set_defaults(handler=_handle_dataworks_table, maxc_contract=CommandContract(
-            effects=lambda target=target: [_manifest_effect("remote", "read", target)],
-        ))
+    register_table_reads(meta_subparsers, "meta")
 
     meta_partitions = _make_parser(meta_subparsers, "partitions", "meta.partitions", help="List partitions")
     meta_partitions.add_argument("table_name", help="Table name (schema.table or table)")
@@ -431,6 +442,14 @@ def _handle_meta_describe_function(app: MaxCApp, args: argparse.Namespace, stdou
     _emit_envelope(envelope, args=args, stdout=stdout, default_format="table")
 
 
+def _handle_publish_function(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> None:
+    envelope = app.meta_publish_function(
+        args.function_name, project=args.publish_project, schema=args.schema, class_name=args.class_name,
+        filename=args.file, sha256=args.sha256, dry_run=args.dry_run, allow_write=args.allow_write,
+    )
+    _emit_envelope(envelope, args=args, stdout=stdout, default_format="json")
+
+
 def _handle_meta_describe(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> None:
     request = _table_request(args)
     if request is not None:
@@ -489,16 +508,6 @@ def _handle_meta_latest_partition(app: MaxCApp, args: argparse.Namespace, stdout
         project=args.project,
         schema=getattr(args, "schema", None),
     )
-    _emit_envelope(envelope, args=args, stdout=stdout, default_format="json")
-
-
-def _handle_dataworks_table(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> None:
-    scope = dict(table=args.table_name, project=args.project, guid=args.table_guid,
-                 limit=args.limit, cursor=args.cursor)
-    if hasattr(args, "direction"):
-        envelope = app.table_lineage(direction=args.direction, **scope)
-    else:
-        envelope = app.table_outputs(start=args.start_date, end=args.end_date, task_id=args.task_id, **scope)
     _emit_envelope(envelope, args=args, stdout=stdout, default_format="json")
 
 
@@ -696,6 +705,10 @@ def _add_project_commands(project):
             leaf.add_argument("--confirm-project", required=True,
                               help="Repeat the exact project name to confirm the model upgrade")
         else:
+            leaf.add_argument("--verbose", action="store_true", help="Read all project sections via GetProject")
+            leaf.add_argument("--section", action="append",
+                              choices=("basic", "properties", "security", "ip-whitelist", "administrators"),
+                              help="Return only selected GetProject sections. Repeat for multiple sections.")
             leaf.add_argument("--key", help="Project property to read")
         leaf.set_defaults(handler=_handle_native_project, resolved_command=command)
     _add_ops_command(project, "users", "meta.project.users", "project_users_list",
@@ -707,6 +720,15 @@ def _add_project_commands(project):
 
 
 def _handle_native_project(app: MaxCApp, args: argparse.Namespace, stdout: TextIO) -> None:
+    if getattr(args, "verbose", False) or getattr(args, "section", None):
+        if args.key is not None or (args.verbose and args.section):
+            raise ValidationError("Use --key, --verbose or repeated --section separately.")
+        request = {"project": args.project}
+        if args.section:
+            request["sections"] = args.section
+        envelope = app.ops_read(args.resolved_command, "project_snapshot_get", request)
+        _emit_envelope(envelope, args=args, stdout=stdout, default_format="json")
+        return
     options = {name: getattr(args, name) for name in ("key", "value", "description", "confirm_project") if hasattr(args, name)}
     envelope = app.native_project(args.resolved_command, args.project, **options)
     _emit_envelope(envelope, args=args, stdout=stdout, default_format="json")

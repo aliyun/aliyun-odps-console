@@ -175,9 +175,10 @@ aliyun maxc agent skill install <platform> --invocation aliyun-maxc --json
 
 ## 安全边界
 
-- SQL 的 SELECT、SHOW、DESC、DESCRIBE、EXPLAIN 及已证明只读的 WITH 查询按读操作处理；
-  其余语句均要求用户明确授权完整 statement、SET 上下文、project、schema、目标和影响，
-  再通过 `query` 或 `query submit` 一次提交一条语句并显式增加 `--force --allow-write`。
+- 只读查询及脚本中的 `@v := SELECT ...` 按读操作处理。脚本中有任何写入时，
+  须由用户明确授权完整 SQL、前置 SET、project、schema、每项操作的目标和影响，
+  再通过 `query run` 或 `query submit` 加 `--force --allow-write` 提交一次。
+  不在脚本中途切换执行上下文。需要逐项确认时分开提交。
   已授权语句和 SET 参数交由 MaxCompute 校验语法与权限；客户端不维护写操作或 SET
   参数的正向白名单。SET 参数是否合法及是否有权使用由 MaxCompute 判断。
   报错和建议动作不是授权，不据此自行拼接或重放写操作。

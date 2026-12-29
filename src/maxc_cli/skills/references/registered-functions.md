@@ -76,3 +76,36 @@ ID, and actual result in the requested delivery. Function Execute and dependent
 resource access are decided by MaxCompute under the configured caller identity.
 Report permission, signature, missing dependency, namespace, and runtime errors
 as distinct failures; do not repair them by registering a replacement function.
+
+## Publish a new function with separate approval
+
+Use this only for an explicit publication request. Check
+`{{cli}} catalog function publish --help` first. If unavailable, stop. Never
+fall back to raw SQL, SDK credentials or an alternate profile. Use one
+nonempty regular file in the working directory, up to 16 MiB, without links.
+The filename is also the resource name. Use `norm.py` with `norm.Normalize`
+or a JAR with its Java class name. Verify the code and test its contract
+separately. MaxC does not execute, compile or test the file.
+
+```bash
+{{cli}} catalog function publish normalize --project my_proj --schema default --class-name norm.Normalize --file norm.py --dry-run --user-agent "$UA" --json
+```
+
+The explicit project and schema must match the active context. Review the
+identity, endpoint, project, schema, alias, class, file, size, SHA-256 and
+planned effect with the user. `would_create` creates the resource and function,
+`would_register` reuses identical uploaded bytes and `already_registered`
+requires no write. Stop on a conflict. Only after approval of this exact
+operation, use the returned `data.sha256` in the same context and command:
+
+```bash
+{{cli}} catalog function publish normalize --project my_proj --schema default --class-name norm.Normalize --file norm.py --sha256 <approved-digest> --allow-write --user-agent "$UA" --json
+```
+
+The opt-in flag expresses intent and cannot establish interactive approval.
+Never automate this step in a scheduled session. The two creates are separate,
+with readback after each. Nothing is replaced or deleted. For
+`UDF_PUBLISH_UNVERIFIED`, inspect `error.context.step` and
+`error.context.observed`, repeat only the read-only preflight, and stop for
+review before any further write. A successful registration still needs a
+separate authorized SQL test.

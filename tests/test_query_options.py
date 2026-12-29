@@ -32,7 +32,7 @@ def dispatch(parser, monkeypatch, line):
 
 
 def test_all_query_examples_dispatch_with_ordinary_options(parser, monkeypatch):
-    assert len(query_options.QUERIES) == 41
+    assert len(query_options.QUERIES) == 46
     for path in query_options.QUERIES:
         leaf = parser
         for name in path.split("."):
@@ -53,6 +53,8 @@ BOUNDS = {"start": "2026-01-01T00:00:00Z", "end": "2026-01-02T00:00:00Z"}
 
 
 @pytest.mark.parametrize(("line", "expected"), [
+    ("job anomaly list --project demo --instance-id inst --type time --type cpu --asc " + WINDOW,
+     {"project": "demo", "instanceIds": ["inst"], "types": ["time", "cpu"], "asc": True, "window": BOUNDS}),
     ("job count --scope principal --status failed --status cancelled " + WINDOW,
      {"scope": "principal", "statuses": ["failed", "cancelled"], "window": BOUNDS}),
     ("job top --quota child --parent pool --metric cpu --status running --job-type SQL "
@@ -73,6 +75,9 @@ BOUNDS = {"start": "2026-01-01T00:00:00Z", "end": "2026-01-02T00:00:00Z"}
      {"quota": {"name": "default"}, "project": "p", "metrics": ["request"], "grain": "timeseries", "window": BOUNDS}),
     ("data tunnel metrics --project p --summary slot " + WINDOW,
      {"project": "p", "metric": "slot", "window": BOUNDS}),
+    ("optimize sql credits --biz-date 20260101", {"section": "credits", "bizDate": "20260101"}),
+    ("optimize sql savings-ranking --biz-date 20260101 --limit 1200",
+     {"section": "savings-ranking", "bizDate": "20260101", "limit": 1200}),
     ("optimize sql stats --biz-date 20260101 --include-daily-summary",
      {"section": "stats", "bizDate": "20260101", "includeDailySummary": True}),
     ("billing daily-summary --project-id my_proj --group-by project --top-n 4 --start 2026-01-01 --end 2026-01-02",
@@ -148,3 +153,20 @@ def test_fixed_operation_selection(parser, monkeypatch):
     assert dispatch(parser, monkeypatch, "job evidence --instance i --sections rules")[1] == "job_rule_check"
     command = "data tunnel metrics --project p --summary slot " + WINDOW
     assert dispatch(parser, monkeypatch, command)[1] == "tunnel_metrics_summary"
+
+
+@pytest.mark.parametrize(("line", "expected"), [
+    ("job quota-usage --project demo --instance i --summary", {"project": "demo", "instanceId": "i", "summary": True}),
+    ("job compare --project demo --instance i --reference j", {"project": "demo", "instanceId": "i", "reference": "j"}),
+    ("quota distribution --quota pool --at 2026-01-01T00:00:00Z --project demo --instance i",
+     {"project": "demo", "instanceId": "i", "quota": {"name": "pool"}, "at": "2026-01-01T00:00:00Z"}),
+    ("data tunnel detail --project demo --metric request_detail --group-by table --group-by operation "
+     "--operation download --table orders " + WINDOW,
+     {"project": "demo", "metric": "request_detail", "groupList": ["table", "operation"],
+      "tableList": ["orders"], "operationList": ["download"], "window": BOUNDS}),
+    ("quota metrics --quota pool --metric cpu --aggregation avg --interval 300 --threshold 8 --summary " + WINDOW,
+     {"quota": {"name": "pool"}, "metrics": ["cpu"], "aggregation": "avg", "interval": 300, "summary": True,
+      "threshold": "8", "window": BOUNDS}),
+])
+def test_diagnostic_flags(parser, monkeypatch, line, expected):
+    assert dispatch(parser, monkeypatch, line)[2] == expected

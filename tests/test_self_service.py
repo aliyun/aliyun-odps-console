@@ -123,7 +123,11 @@ def test_every_live_command_has_a_safe_discovery_sample(monkeypatch, entry):
                 assert args.dry_run, line
             if {"--request-json", "--request-file", "--stdin"}.intersection(argv):
                 continue
-            if "--file" in argv and path not in {"query.run", "query.submit", "data.upload"}:
+            if path == "catalog.function.publish":
+                # This file is the artifact itself, never a structured request.
+                assert args.dry_run and not args.allow_write and args.file.endswith((".py", ".jar")), line
+                assert args.publish_project and args.schema and args.class_name, line
+            elif "--file" in argv and path not in {"query.run", "query.submit", "data.upload"}:
                 continue
             ordinary = True
             views.add(getattr(args, "command_view", None))

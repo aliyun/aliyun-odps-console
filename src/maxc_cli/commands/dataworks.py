@@ -1,10 +1,11 @@
-"""Explicit read-only DataWorks commands. Never issue SQL or scheduling changes."""
+"""DataWorks query and development commands."""
 
 from dataclasses import fields
 
 from ..contracts.dataworks import DataWorksQuery
 from ..presentation.results import _emit_envelope
 from .contracts import CommandContract, _manifest_condition, _manifest_effect
+from .dw_inspect import register_reads, register_table_reads
 from .registry import _add_required_subparsers, _make_parser, positive_int
 
 
@@ -29,9 +30,16 @@ def _direction(parser):
     parser.add_argument("--direction", required=True, choices=("up", "down"), help="Upstream or downstream")
 
 
-def _group(parent, group):
+def _children(parent, group):
     parser = _make_parser(parent, group, "dataworks." + group, help="DataWorks " + group)
     children = _add_required_subparsers(parser, dest="dataworks_command")
+
+    register_reads(children, group)
+    return children
+
+
+def _group(parent, group):
+    children = _children(parent, group)
 
     def register_read(name, description, *, paged=True):
         command = f"dataworks.{group}.{name}"
@@ -44,11 +52,20 @@ def register(subparsers):
     root = _make_parser(subparsers, "dataworks", "dataworks", help="Read DataWorks metadata and run status")
     children = _add_required_subparsers(root, dest="dataworks_group")
 
+    from .dw_authoring import register_authoring
+
+    for group in ("node", "sync", "deployment"):
+        register_authoring(_children(children, group), group)
+    for group in ("workflow", "function", "resource", "datasource"):
+        _children(children, group)
+    register_table_reads(_children(children, "table"), "dataworks.table")
     column = _read(_make_parser(children, "column-lineage", "dataworks.column-lineage",
                                 help="Read upstream or downstream DataWorks column lineage."),
                    "dataworks.column-lineage")
-    column.add_argument("--column-guid", required=True, help="Exact ODPS column GUID from DataWorks")
-    _direction(column)
+    field = _group(children, "column")("lineage", "Read upstream or downstream DataWorks column lineage.")
+    for parser in (column, field):
+        parser.add_argument("--column-guid", required=True, help="Exact ODPS column GUID from DataWorks")
+        _direction(parser)
 
     workspace = _group(children, "workspace")
     spaces = workspace("list", "List a member's workspaces internally or tenant workspaces on public cloud.")

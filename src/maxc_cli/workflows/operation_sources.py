@@ -19,6 +19,36 @@ from ..exceptions import (
 _LOGVIEW_LIMIT = 4 * 1024 * 1024
 
 
+def _queueing_evidence(doc, project, instance, region):
+    """Project only queue facts bound to this archive, never raw SDK properties."""
+    def unwrap(value):
+        # Java's JSON tree can wrap scalar values and object members.
+        while isinstance(value, dict) and len(value) == 1 and ("value" in value or "members" in value):
+            value = next(iter(value.values()))
+        return value
+
+    basic = doc.get("basicModel")
+    extra = doc.get("extraInfoModel")
+    if not isinstance(basic, dict) or not isinstance(extra, dict):
+        return None
+    if (basic.get("projectName") != project or basic.get("id", basic.get("instanceId")) != instance
+            or basic.get("instanceId", instance) != instance or basic.get("regionId", region) != region):
+        return None
+    queue = unwrap(extra.get("queueingInfo"))
+    props = unwrap(queue.get("properties")) if isinstance(queue, dict) else None
+    if not isinstance(props, dict):
+        return None
+    for key, expected in (("projectName", project), ("instanceId", instance), ("regionId", region)):
+        if key in props and unwrap(props[key]) != expected:
+            return None
+    fields = {}
+    for key in ("taskStartTime", "fuxiFirstResAssignTime", "queueLength", "waitPos"):
+        value = unwrap(props.get(key))
+        if (type(value) is int and 0 <= value < 2**63) or (isinstance(value, str) and re.fullmatch(r"[0-9]{1,19}", value)):
+            fields[key] = value
+    return {"source": "extraInfoModel.queueingInfo.properties", **fields} if fields else None
+
+
 class OperationSources:
     def __init__(self, backend):
         self.backend = backend
@@ -37,6 +67,9 @@ class OperationSources:
 
     @staticmethod
     def native_read_source(action, path):
+        # Object grants use the FE security command even for the virtual catalog.
+        if action == "GetRoleAclOnObject":
+            return FE
         parts = path.split("/", 5)
         if action not in NATIVE_READS or (len(parts) > 4 and parts[4].upper() == "SYSTEM_CATALOG"):
             return None
@@ -44,6 +77,9 @@ class OperationSources:
 
     def read(self, action, path, *, method="GET", query=None, body=None, service="maxcompute"):
         provider = self.native_read_source(action, path) if service == "maxcompute" else None
+        # The native FE description does not expose the control-plane sections.
+        if action == "GetProject" and query and query.get("verbose") == "true":
+            provider = None
         if provider == TUNNEL:
             return {**read_preview(self.backend.client, path, query or {}), "_provider": TUNNEL}
         if provider == FE:
@@ -106,7 +142,7 @@ class OperationSources:
         if (not isinstance(doc, dict) or not {"version", "basicModel"} <= doc.keys() or
                 {"errorCode", "errorMsg", "code"} & doc.keys() or json.dumps(instance).encode() not in raw):
             raise BackendConnectionError("The LogView attachment did not match the requested instance.", context=source)
-        return raw, source
+        return raw, source, _queueing_evidence(doc, project, instance, self.region)
 
     def _request(self, action, path, *, method="GET", query=None, body=None, service="maxcompute",
                  write=False, binary=False, request_body_type="json"):

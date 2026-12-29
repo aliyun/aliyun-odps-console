@@ -26,12 +26,10 @@ For command changes, workflow changes, or new backend integrations, read
 [the architecture and command development guide](docs/ARCHITECTURE.md).
 It defines command ownership, dependency direction, and acceptance.
 
-SQL execution recognizes SELECT, SHOW, DESC, DESCRIBE, EXPLAIN and proven
-read-only WITH queries. Other statements require the visible `--force` option
-and explicit authorization for the exact statement, SET context, project,
-schema, target and effect. Force accepts one executable statement and delegates
-SQL syntax, SET validity and permissions to MaxCompute; it does not use a
-mutation or SET allowlist. SET keys do not change read/write classification.
+SQL execution checks each statement, including script-local SELECT assignments.
+Writes require `--allow-write --force` and explicit authorization for the complete
+statement or script, leading SET context, project, schema, targets and effects.
+MaxCompute validates SQL syntax, SET values and permissions.
 `data upload` is a separate Tunnel write command and retains its dry-run,
 `--create-partition` and overwrite boundaries.
 

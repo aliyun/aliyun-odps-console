@@ -150,6 +150,12 @@ QUERIES = {
         *TUNNEL, *_window(1),
         Flag("metric", "Detail to return.", choices=("slot_usage_detail", "request_detail", "request_error_detail",
                                                     "throughput_summary", "throughput_detail"), required=True),
+        Flag("group-by", "Group detail rows.", "groupList",
+             ("project", "quota", "table", "operation", "code"), repeat=5),
+        Flag("table", "Filter by exact table in --project.", "tableList", repeat=100),
+        Flag("operation", "Filter by transfer operation.", "operationList",
+             ("upload", "download", "stream_upload", "max_storage_read", "download_instance",
+              "upsert", "max_storage_write", "table_preview"), repeat=8),
         Flag("limit", "Maximum rows (default 20, no cursor).", "page.limit", maximum=100),
     ), "--project my_proj --metric request_detail " + PERIOD,
         "Supply --project or a dedicated --quota. Shared default needs --project. Use whole-minute boundaries."),
@@ -163,6 +169,19 @@ QUERIES = {
         "--quota, omitting --metric and --summarize-series. Dedicated Quotas require --parent. "
         "For slot or slot_max, supply --project for shared access and omit it for a dedicated Quota. " + MINUTES,
         ("--project my_proj --summary slot " + PERIOD,)),
+    "job.anomaly.list": Query((
+        OPTIONAL_PROJECT, SCOPE, Flag("quota", "Exact Quota nickname.", "quota.name"), *_window(),
+        Flag("instance-id", "Exact instance ID.", "instanceIds", repeat=100),
+        Flag("status", "Filter by job status.", choices=STATUS),
+        Flag("type", "Match any selected anomaly dimension within each page.", "types",
+             ("time", "cpu", "memory", "input-bytes"), repeat=4),
+        Flag("order-by", "Source ranking (default anomaly-score).", "orderBy",
+             ("anomaly-score", "severity", "end-time", "duration", "cpu", "memory", "input-bytes")),
+        Flag("asc", "Sort in ascending order.", switch=True), *_page(),
+    ), "--project my_proj --type time --limit 20 " + PERIOD,
+        TARGET_HELP + " End time and type are filtered locally on each source page. Follow nextCursor even "
+        "on empty pages. sourceTotalCount counts partition candidates. Rows without a verified end time "
+        "(including running snapshots) appear in unverifiedItems. Detection freshness is unknown."),
     "job.count": Query((
         SCOPE, OPTIONAL_PROJECT, *_window(),
         Flag("source", "Default: fe. Use observation for legacy principal index counts.", choices=("fe", "observation")),
@@ -184,6 +203,20 @@ QUERIES = {
     "job.snapshot": Query((
         OPTIONAL_PROJECT, QUOTA, *_window(1), Flag("status", "Filter by job status.", choices=STATUS), *_page(),
     ), "--project my_proj " + PERIOD, "Supply --project and/or an exact --quota without a parent."),
+    "job.quota-usage": Query((
+        PROJECT, Flag("instance", "Exact job instance ID.", "instanceId", required=True),
+        Flag("summary", "Return peaks, wait frequency and coincident utilization at or above 90 percent.", switch=True),
+    ), "--project my_proj --instance instance_id --summary"),
+    "job.compare": Query((
+        PROJECT, Flag("instance", "Exact job instance ID.", "instanceId", required=True),
+        Flag("reference", "Different reference instance in the same project.", required=True),
+    ), "--project my_proj --instance instance_id --reference reference_id"),
+    "quota.distribution": Query((
+        Flag("quota", "Exact Quota nickname.", "quota.name", required=True),
+        Flag("at", "ISO 8601 timestamp with UTC offset.", required=True),
+        OPTIONAL_PROJECT, Flag("instance", "Instance ID, requires --project.", "instanceId"),
+    ), "--quota analytics --at 2026-12-28T10:00:00+08:00",
+        "Supply --project and --instance together to identify the current job. Check the actual sample time."),
     "job.metrics": Query((
         *TARGET, *_window(), Flag("metric", "Metric to read.", "metrics", (
             "job_count", "cpu_usage", "memory_usage", "input_bytes", "duration_avg", "duration_p50",
@@ -219,7 +252,10 @@ QUERIES = {
     "optimize.sql.stats": Query((
         BIZ_DATE, Flag("include-daily-summary", "Include daily totals.", "includeDailySummary", switch=True),
     ), "--biz-date 20260101 --include-daily-summary"),
-    "optimize.sql.savings-ranking": Query((BIZ_DATE, RANK_LIMIT), "--biz-date 20260101 --limit 10"),
+    "optimize.sql.credits": Query((BIZ_DATE,), "--biz-date 20260101"),
+    "optimize.sql.savings-ranking": Query((
+        BIZ_DATE, Flag("limit", "Maximum number of projects.", maximum=2147483647),
+    ), "--biz-date 20260101 --limit 10"),
     "optimize.sql.top-jobs": Query((BIZ_DATE, RANK_LIMIT), "--biz-date 20260101 --limit 3"),
     "permission.audit.project": Query((
         Flag("project", "Exact project name.", "projects", required=True, repeat=10),
@@ -261,6 +297,9 @@ QUERIES = {
     "quota.metrics": Query((
         OPTIONAL_PROJECT, Flag("quota", QUOTA.help, "quota.name", required=True), PARENT, LEVEL, *_window(),
         Flag("metric", "Metric to read.", "metrics", ("cpu", "memory"), required=True, repeat=2),
+        Flag("aggregation", "Bucket aggregation (default max).", choices=("max", "avg")),
+        Flag("interval", "Bucket width in seconds, 60, 300 or 900.", maximum=900),
+        Flag("threshold", "Count buckets at or above this value. Requires --summary and one metric."),
         Flag("grain", "Use minute for 1-minute samples over up to three days, otherwise omit.", choices=("minute",)),
         Flag("summary", SUMMARY, switch=True),
     ), "--quota analytics --metric cpu " + PERIOD, MINUTES),
@@ -382,7 +421,7 @@ def build(args: argparse.Namespace, default_project=None):
         _tunnel(path, request, args.tunnel_summary if path.endswith(".metrics") else None)
     elif path == "job.evidence":
         _evidence(request, default_project)
-    elif path in {"job.top", "job.metrics", "job.snapshot"}:
+    elif path in {"job.anomaly.list", "job.top", "job.metrics", "job.snapshot"}:
         if not request.keys() & {"project", "quota", "scope"}:
             raise ValidationError(TARGET_HELP if path != "job.snapshot" else "Supply --project and/or --quota.")
     elif path in {"optimize.auto-cluster.list", "optimize.materialized-view.recommendations"}:

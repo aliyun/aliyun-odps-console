@@ -86,6 +86,12 @@ def _count_statements(sql: 'str') -> 'int':
     return len(split_sql_statements(sql))
 
 
+def _require_single_statement(sql: str) -> None:
+    # EXPLAIN is a prefix, so it cannot cover subsequent statements.
+    if _count_statements(sql) != 1:
+        raise ValidationError("EXPLAIN and validation require exactly one executable SQL statement.")
+
+
 def _parse_sql_with_hints(
     sql: 'str', *, force: 'bool' = False,
 ) -> 'tuple[str, dict[str, str], int | None]':
@@ -259,7 +265,7 @@ class QueryMixin:
                 ``client.execute_sql_cost()``).
             offset: Row offset for cursor-based pagination.
             timeout: Timeout in seconds (default: 300s / 5 minutes).
-            force: If True, allow one explicitly authorized non-read statement.
+            force: If True, allow the explicitly authorized statement or script.
 
         Raises:
             ValidationError: If SET syntax is invalid.
@@ -378,8 +384,7 @@ class QueryMixin:
         Args:
             sql: SQL query, optionally prefixed with SET statements.
             project: ODPS project name.
-            force: If True, allow cost analysis for one recognized data-plane
-                DDL/DML statement after explicit authorization.
+            force: If True, allow cost analysis for the complete write script.
 
         Returns:
             Dict with estimated_input_size_bytes, sql_complexity, sql_udf_num, etc.
@@ -417,6 +422,7 @@ class QueryMixin:
             project: MaxCompute project in which to compile the statement.
         """
         actual_sql, hints, priority = _parse_sql_with_hints(sql, force=True)
+        _require_single_statement(actual_sql)
         if not sql_requires_authorization(actual_sql):
             self.estimate_query_cost(sql, project=project)
             return {"valid": True, "source": "MaxCompute SQLCost", "project": project}
@@ -451,6 +457,7 @@ class QueryMixin:
             Dict with query outline, cost metadata, and ``execution_plan`` text.
         """
         actual_sql, hints, priority = _parse_sql_with_hints(sql, force=force)
+        _require_single_statement(actual_sql)
         priority_kwargs = {"priority": priority} if priority is not None else {}
         # script-mode auto-hint doesn't apply to EXPLAIN itself; remove if present.
         explain_hints = {k: v for k, v in hints.items() if k != "odps.sql.submit.mode"}
@@ -532,8 +539,7 @@ class QueryMixin:
             sql: SQL query, optionally prefixed with SET statements.
             project: ODPS project name.
             idempotency_key: Optional unique ID for deduplication.
-            force: If True, allow one explicitly authorized non-read statement
-                after explicit authorization.
+            force: If True, allow the explicitly authorized statement or script.
 
         Returns:
             JobInfo with status and job_id.

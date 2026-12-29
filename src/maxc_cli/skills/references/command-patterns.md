@@ -20,9 +20,9 @@ For a one-off operation pass a verified `--project` (and `--schema` where suppor
 Use these read-only commands only when the user needs DataWorks dependencies or output history. Check [DataWorks access](dataworks-access.md) for the selected MaxC identity before the first call. Keep the same environment on failure.
 
 ```bash
-{{cli}} catalog table lineage --table-guid "$TABLE_GUID" --direction up --user-agent "$UA" --json
-{{cli}} catalog column lineage --column-guid "$COLUMN_GUID" --direction down --user-agent "$UA" --json
-{{cli}} catalog table outputs --table-guid "$TABLE_GUID" --start-date "$FROM" --end-date "$TO" --user-agent "$UA" --json
+{{cli}} dataworks table lineage --table-guid "$TABLE_GUID" --direction up --user-agent "$UA" --json
+{{cli}} dataworks column lineage --column-guid "$COLUMN_GUID" --direction down --user-agent "$UA" --json
+{{cli}} dataworks table outputs --table-guid "$TABLE_GUID" --start-date "$FROM" --end-date "$TO" --user-agent "$UA" --json
 ```
 
 - Use `up` for inputs and `down` for dependents. For a two-tier table, `"$TABLE" --project "$PROJECT"` can replace `--table-guid "$TABLE_GUID"`.

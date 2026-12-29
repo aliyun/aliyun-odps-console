@@ -1,6 +1,24 @@
 # Changelog
 
-## [Unreleased]
+## [0.13.10] — 2026-12-29
+
+- Compare two jobs with `job compare` and inspect per-job compute usage with `job quota-usage`.
+- Inspect a quota at a point in time with `quota distribution` and select aggregation, interval and threshold in `quota metrics`.
+- Select project configuration sections and verbose details with `project get`. Group and filter Tunnel details by operation or table.
+- Read role grants on individual objects through the SQL security interface.
+
+## [0.13.8] — 2026-12-29
+
+- Added native DataWorks periodic node planning, offline sync node creation and staged publication for internal and public environments. See [the shared workflow](docs/dataworks-authoring.md).
+
+- Warn before the same-day scheduling cutoff, report differences between requested and published end times, and flag expired DataWorks instances that skip execution.
+- Added function publication preflight and readback, SQL diagnostics and job queue timing details since 0.13.5.
+
+## [0.13.5] — 2026-12-24
+
+- Added `optimize sql credits --biz-date YYYYMMDD` for the caller’s actual SQL AI Tuning charges in a Beijing business day.
+- Expanded tuning rows and daily summaries with CU, Credits, coverage, savings ratios and job identifiers. Complete weeks include decimal-string totals `weeklySavedCu` and `weeklyCredits` when each measure has seven values. Project ranking now accepts limits through 2147483647.
+- Raised the three tuning history reads to 200 seconds. A timeout returns non-retryable `SQL_AI_TUNING_TIMEOUT` because the remote query may still be running. Other OpenAPI reads retain their existing timeout.
 
 ## [0.13.4] — 2026-12-23
 
