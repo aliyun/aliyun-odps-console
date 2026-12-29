@@ -69,6 +69,7 @@ COMMANDS = {
     "data.tunnel.metrics": "data.tunnel.metrics",
     "data.upload": "data.upload",
     "job.cancel": "job.cancel",
+    "job.anomaly.list": "job.anomaly.list",
     "job.count": "job.count",
     "job.diagnose": "job.diagnose",
     "job.evidence": "job.evidence",

@@ -32,7 +32,7 @@ def dispatch(parser, monkeypatch, line):
 
 
 def test_all_query_examples_dispatch_with_ordinary_options(parser, monkeypatch):
-    assert len(query_options.QUERIES) == 45
+    assert len(query_options.QUERIES) == 46
     for path in query_options.QUERIES:
         leaf = parser
         for name in path.split("."):
@@ -53,6 +53,8 @@ BOUNDS = {"start": "2026-01-01T00:00:00Z", "end": "2026-01-02T00:00:00Z"}
 
 
 @pytest.mark.parametrize(("line", "expected"), [
+    ("job anomaly list --project demo --instance-id inst --type time --type cpu --asc " + WINDOW,
+     {"project": "demo", "instanceIds": ["inst"], "types": ["time", "cpu"], "asc": True, "window": BOUNDS}),
     ("job count --scope principal --status failed --status cancelled " + WINDOW,
      {"scope": "principal", "statuses": ["failed", "cancelled"], "window": BOUNDS}),
     ("job top --quota child --parent pool --metric cpu --status running --job-type SQL "

@@ -285,6 +285,7 @@ def _manifest_effects(command: str, declared_effects: list[dict[str, Any]] | Non
         return [_manifest_effect("remote", "read", target)]
     source_reads = {
         "job.list": "maxcompute_jobs",
+        "job.anomaly.list": "maxcompute_job_anomalies",
         "job.count": "maxcompute_job_status_counts",
         "job.top": "maxcompute_ranked_jobs",
         "job.snapshot": "maxcompute_job_resource_snapshots",

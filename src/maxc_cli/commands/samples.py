@@ -28,6 +28,7 @@ OPS_REQUEST_EXAMPLES = {
     "job.periodic-task.runs": {"project": "my_proj", "schema": "default", "name": "daily_task",
                                "window": _OPS_EXAMPLE_WINDOW, "page": {"limit": 5}},
     "job.top": {"scope": "principal", "metric": "cpu", "window": _OPS_EXAMPLE_WINDOW, "page": {"limit": 5}},
+    "job.anomaly.list": {**_OPS_PROJECT, "window": _OPS_EXAMPLE_WINDOW},
     "job.snapshot": {**_OPS_PROJECT, "window": _OPS_EXAMPLE_WINDOW},
     "job.quota-usage": {**_OPS_PROJECT, "instanceId": "instance_id"},
     "job.compare": {**_OPS_PROJECT, "instanceId": "instance_id", "reference": "reference_id"},

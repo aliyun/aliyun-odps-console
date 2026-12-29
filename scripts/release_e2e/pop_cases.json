@@ -218,6 +218,18 @@
         "GET ListPeriodicTaskJobs /api/v1/projects/test_project/periodicTasks/daily_task/jobs"
       ]
     },
+    "job.anomaly.list": {
+      "request": {
+        "project": "test_project",
+        "window": {
+          "start": "2026-01-01T00:00:00+08:00",
+          "end": "2026-01-02T00:00:00+08:00"
+        }
+      },
+      "wire": [
+        "GET ListAnomalyJobInfos /api/v1/jobs/anomaly"
+      ]
+    },
     "job.snapshot": {
       "request": {
         "project": "test_project",

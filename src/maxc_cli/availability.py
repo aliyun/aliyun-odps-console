@@ -85,6 +85,7 @@ OPS_READ_ROUTES: dict[str, tuple[tuple[str, ...], ...]] = {
     "quota_distribution": (_action("GetJobAnalyzeQuotaDistribution"),),
     "project_snapshot_get": (("pop", "GetProject"),),
     "job_metrics_query": (_action("ListJobMetric"),),
+    "job_anomaly_list": (_action("ListAnomalyJobInfos"),),
     "job_snapshot_list": (_action("ListJobSnapshotInfos"),),
     "job_top_list": (_action("ListJobInfos"),),
     "mv_observations_list": (_action("ListMaterializedViews"),),

@@ -298,6 +298,10 @@ def register(subparsers, schemas=None):
     _add_ops_command(job_subparsers, "tuning", "job.tuning", "sql_ai_tuning_read",
                      "Read SQL AI Tuning statistics, credits or CU savings within the authenticated account")
 
+    anomaly = _make_parser(job_subparsers, "anomaly", "job.anomaly", help="Inspect detected job anomalies")
+    _add_ops_command(_add_required_subparsers(anomaly, dest="anomaly_command"), "list",
+                     "job.anomaly.list", "job_anomaly_list", "List detected job anomalies by job end time")
+
     periodic_tasks = _make_parser(
         job_subparsers, "periodic-task", "job.periodic-task", help="Read periodic tasks and their runs",
     )

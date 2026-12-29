@@ -2574,6 +2574,7 @@ def test_ops_and_query_discovery_describe_their_real_sources_and_effects():
                    for effect in commands[public_name(command)]["effects"])
     for command, source in (
         ("job.count", "maxcompute_job_status_counts"), ("job.top", "maxcompute_ranked_jobs"),
+        ("job.anomaly.list", "maxcompute_job_anomalies"),
         ("job.snapshot", "maxcompute_job_resource_snapshots"),
         ("optimize.sql.stats", "maxcompute_sql_ai_tuning"),
         ("auth.check-table-acl", "maxcompute_table_select_acl"), ("auth.trusted-projects", "maxcompute_trusted_projects"),

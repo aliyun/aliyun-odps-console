@@ -169,6 +169,19 @@ QUERIES = {
         "--quota, omitting --metric and --summarize-series. Dedicated Quotas require --parent. "
         "For slot or slot_max, supply --project for shared access and omit it for a dedicated Quota. " + MINUTES,
         ("--project my_proj --summary slot " + PERIOD,)),
+    "job.anomaly.list": Query((
+        OPTIONAL_PROJECT, SCOPE, Flag("quota", "Exact Quota nickname.", "quota.name"), *_window(),
+        Flag("instance-id", "Exact instance ID.", "instanceIds", repeat=100),
+        Flag("status", "Filter by job status.", choices=STATUS),
+        Flag("type", "Match any selected anomaly dimension within each page.", "types",
+             ("time", "cpu", "memory", "input-bytes"), repeat=4),
+        Flag("order-by", "Source ranking (default anomaly-score).", "orderBy",
+             ("anomaly-score", "severity", "end-time", "duration", "cpu", "memory", "input-bytes")),
+        Flag("asc", "Sort in ascending order.", switch=True), *_page(),
+    ), "--project my_proj --type time --limit 20 " + PERIOD,
+        TARGET_HELP + " End time and type are filtered locally on each source page. Follow nextCursor even "
+        "on empty pages. sourceTotalCount counts partition candidates. Rows without a verified end time "
+        "(including running snapshots) appear in unverifiedItems. Detection freshness is unknown."),
     "job.count": Query((
         SCOPE, OPTIONAL_PROJECT, *_window(),
         Flag("source", "Default: fe. Use observation for legacy principal index counts.", choices=("fe", "observation")),
@@ -408,7 +421,7 @@ def build(args: argparse.Namespace, default_project=None):
         _tunnel(path, request, args.tunnel_summary if path.endswith(".metrics") else None)
     elif path == "job.evidence":
         _evidence(request, default_project)
-    elif path in {"job.top", "job.metrics", "job.snapshot"}:
+    elif path in {"job.anomaly.list", "job.top", "job.metrics", "job.snapshot"}:
         if not request.keys() & {"project", "quota", "scope"}:
             raise ValidationError(TARGET_HELP if path != "job.snapshot" else "Supply --project and/or --quota.")
     elif path in {"optimize.auto-cluster.list", "optimize.materialized-view.recommendations"}:

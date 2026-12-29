@@ -305,7 +305,8 @@ def test_manifest_reports_availability_without_dropping_hidden_commands():
     manifest = cli._command_manifest(parser)
     entries = {entry["command"]: entry for entry in manifest["commands"]}
 
-    assert len(entries) == 276
+    assert len(entries) == 277
+    assert entries["job.anomaly.list"]["availability"]["planes"] == [POP]
     assert manifest["availability"]["mode"] == "internal"
     assert manifest["availability"]["hidden_commands"] == sorted(
         manifest["availability"]["hidden_commands"]

@@ -31,6 +31,7 @@ from ..exceptions import (
     ValidationError,
 )
 from . import job_observation
+from .job_anomaly import list_anomalies
 from .job_diagnosis import normalize_scene_results
 from .operation_details import SOURCES as DETAIL_SOURCES
 from .operation_details import (
@@ -397,6 +398,7 @@ class OperationWorkflows:
             return detail_readers[operation](OperationSources(self), request)
         readers = {
             "job_runs_list": self._list_job_runs, "job_history_list": self._ops_jobs,
+            "job_anomaly_list": self._ops_job_anomaly,
             "job_top_list": self._ops_jobs, "job_snapshot_list": self._ops_job_snapshot, "job_count": self._ops_job_count,
             "job_rule_check": self._ops_job_evidence, "job_execution_evidence_get": self._ops_job_evidence,
             "job_metrics_query": self._ops_metrics, "quota_metrics_query": self._ops_metrics,
@@ -629,6 +631,24 @@ class OperationWorkflows:
             data.update(metric=metric, sourceField=order_column, order="descending",
                         scope="principal" if principal else {"project": project, "quota": quota})
         return data
+
+    def _ops_job_anomaly(self, api, _operation, request):
+        fields(request, ("project", "scope", "quota", "instanceIds", "status", "types", "orderBy",
+                         "asc", "window", "page"))
+        project = short_name(request["project"]) if "project" in request else None
+        quota = None
+        if "quota" in request:
+            quota = path_id(fields(request["quota"], ("name",)).get("name"))
+            if "," in quota:
+                raise ValidationError("Use one exact Quota nickname.")
+        if project or quota:
+            if "scope" in request:
+                raise ValidationError("Use principal scope alone.")
+        elif request.get("scope") != "principal":
+            raise ValidationError("Specify a project, Quota nickname or explicit principal scope.")
+        start, end = time_window(request.get("window"))
+        limit, cursor = page(request.get("page"))
+        return list_anomalies(api, request, project, quota, start, end, limit, cursor)
 
     def _ops_job_count(self, api, _operation, request):
         fields(request, ("scope", "project", "window", "statuses", "source"))
